@@ -1,0 +1,6 @@
+@Distribuidora.Backend_HostAddress = http://localhost:5041
+
+GET {{Distribuidora.Backend_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
