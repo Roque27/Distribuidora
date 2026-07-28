@@ -1,120 +1,130 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
+import { useEffect, useState } from 'react'
+import { login, logout, logoutAll, restoreSession } from './authClient.js'
 import './App.css'
 
 function App() {
-  const [count, setCount] = useState(0)
+  const [user, setUser] = useState(null)
+  const [identifier, setIdentifier] = useState('')
+  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let mounted = true
+
+    restoreSession()
+      .then((restoredUser) => {
+        if (mounted) {
+          setUser(restoredUser)
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setError('No se pudo recuperar la sesión.')
+        }
+      })
+      .finally(() => {
+        if (mounted) {
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSubmitting(true)
+    setError('')
+
+    try {
+      setUser(await login(identifier, password))
+      setPassword('')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function endSession(endAllSessions) {
+    setSubmitting(true)
+    setError('')
+
+    try {
+      if (endAllSessions) {
+        await logoutAll()
+      } else {
+        await logout()
+      }
+
+      setUser(null)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
+    <main className="application-shell">
+      <header className="application-header">
+        <span className="product-mark">D</span>
         <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
+          <p className="eyebrow">Distribuidora</p>
+          <h1>Portal comercial</h1>
         </div>
-        <button
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+      </header>
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      {loading ? (
+        <p className="status">Recuperando sesión.</p>
+      ) : user ? (
+        <section className="workspace" aria-labelledby="workspace-title">
+          <div>
+            <p className="eyebrow">Cuenta activa</p>
+            <h2 id="workspace-title">{user.nombreUsuario}</h2>
+            <p className="role">{user.codigoRol}</p>
+          </div>
+          <dl className="user-details">
+            <div>
+              <dt>Usuario</dt>
+              <dd>{user.nombreUsuario}</dd>
+            </div>
+            <div>
+              <dt>Correo</dt>
+              <dd>{user.email}</dd>
+            </div>
+          </dl>
+          <div className="actions">
+            <button type="button" onClick={() => endSession(false)} disabled={submitting}>
+              Cerrar sesión
+            </button>
+            <button type="button" className="quiet-action" onClick={() => endSession(true)} disabled={submitting}>
+              Cerrar todas
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="sign-in" aria-labelledby="sign-in-title">
+          <div className="sign-in-copy">
+            <p className="eyebrow">Acceso comercial</p>
+            <h2 id="sign-in-title">Ingresar a la cuenta</h2>
+            <p>Pedidos, precios y movimientos comerciales.</p>
+          </div>
+          <form onSubmit={handleSubmit}>
+            <label htmlFor="identifier">Usuario o correo</label>
+            <input id="identifier" value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" required />
+            <label htmlFor="password">Contraseña</label>
+            <input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button type="submit" disabled={submitting}>{submitting ? 'Ingresando' : 'Ingresar'}</button>
+          </form>
+        </section>
+      )}
+    </main>
   )
 }
 
