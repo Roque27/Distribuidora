@@ -101,3 +101,10 @@ El segundo comando debe finalizar sin coincidencias en archivos rastreados.
 Los secretos expuestos están rotados y ausentes del árbol actual; los usuarios
 de prueba se generan de forma explícita, segura e independiente del despliegue
 productivo.
+
+## Evolución posterior
+
+US015 requiere un usuario de desarrollo `PREVENTISTA`. El bootstrap seguro
+definido por este plan debe ampliar su catálogo cuando la migración incremental
+del rol esté disponible. No se modifica V004 ni se versiona una credencial
+conocida para incorporar ese usuario.

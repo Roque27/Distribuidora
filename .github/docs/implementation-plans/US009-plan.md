@@ -113,3 +113,12 @@ Comprobaciones realizadas:
 
 Toda operación queda protegida por defecto y las capacidades iniciales se
 evalúan mediante una matriz centralizada y probada.
+
+## Evolución posterior
+
+La matriz de 30 combinaciones describe los seis roles implementados por V003.
+US015 aprueba `PREVENTISTA` como representante externo de una cartera en Web
+B2B. Su implementación debe ampliar rol, bootstrap y pruebas mediante cambios
+incrementales, agregar políticas específicas y validar cliente, cartera y
+sucursal como recursos. `PREVENTISTA` no se incorpora a una política interna
+amplia y no puede aprobar pedidos, ajustar inventario, comprar ni producir.

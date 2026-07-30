@@ -10,7 +10,7 @@ registrarlo en la solución y alinear la historia con SQL puro.
 ## Estado de partida
 
 - `V003__create_roles_and_usuarios.sql` ya existe.
-- Incluye los seis roles actuales y la relación muchos-a-uno requerida.
+- Incluye los seis roles históricos definidos por V003 y la relación muchos-a-uno requerida.
 - V003 no figura como Solution Item.
 - No hay evidencia de ejecución contra PostgreSQL ni pruebas automatizadas.
 - La sección opcional de Entity Framework contradice la dirección actual de
@@ -68,3 +68,10 @@ registrarlo en la solución y alinear la historia con SQL puro.
 
 V003 queda verificado contra PostgreSQL, visible en la solución y documentado
 como modelo SQL vigente sin afirmar una ejecución no comprobada.
+
+## Evolución posterior
+
+Las referencias a seis roles describen el contenido histórico de V003. US015
+aprueba `PREVENTISTA` como séptimo rol funcional. Debe agregarse mediante una
+migración incremental posterior; no se edita V003 ni se cambia el resultado de
+las validaciones históricas de este plan.

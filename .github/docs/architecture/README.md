@@ -37,8 +37,8 @@ flowchart LR
 La separacion por clientes es coherente con el dominio:
 
 - **Web Core:** administracion, operacion interna, direccion e indicadores.
-- **Web B2B:** autoservicio para clientes comerciales.
-- **Mobile PWA:** vendedores, repartidores y posiblemente clientes.
+- **Web B2B:** clientes comerciales y preventistas externos aprobados.
+- **Mobile PWA:** vendedores de calle y repartidores.
 - **Backend:** API comun en ASP.NET Core sobre .NET 9.
 - **Database:** PostgreSQL mediante scripts SQL versionados.
 
@@ -108,15 +108,41 @@ Los scripts de base de datos definen estos perfiles:
 | `REPARTIDOR` | Entrega y seguimiento de repartos |
 | `CLIENTE` | Consulta y compra |
 
-Este modelo sugiere tres experiencias principales: gestion interna, venta y
+US015 aprueba un septimo rol proyectado, aun no presente en V003:
+
+| Rol | Responsabilidad prevista |
+| --- | --- |
+| `PREVENTISTA` | Representante externo que toma pedidos por Web B2B para una cartera aprobada |
+
+`PREVENTISTA` debe incorporarse mediante una migracion y seed incremental; no
+se modifican scripts aplicados. El vendedor pertenece a la distribuidora y usa
+la PWA. El preventista representa comercios externos y no obtiene funciones
+internas.
+
+Este modelo define tres experiencias principales: gestion interna, compra y
 toma de pedidos, y preparacion, reparto y seguimiento de entregas.
+
+## Modelo operativo aprobado
+
+Las historias US011-US019 establecen las siguientes decisiones de producto:
+
+- Cada instalacion administra una empresa con multiples sucursales y depositos.
+- Catalogo, marcas, clientes y proveedores son globales para la empresa.
+- Surtido e importes de listas de precios se configuran por sucursal.
+- Cada pedido, orden de compra y orden de produccion pertenece a una sucursal.
+- Los documentos usan numeracion global de empresa.
+- Los usuarios internos tienen una o mas sucursales asignadas.
+- Un cliente comercial posee sucursal principal y puede ser habilitado en otras.
+- Un pedido nunca mezcla clientes ni sucursales.
+- Las transferencias entre sucursales quedan fuera del MVP.
+- La instalacion utiliza una moneda configurable, dos decimales y redondeo al par.
 
 ## Capacidades de dominio pendientes
 
 La base actual solo modela identidad basica. Para sostener el negocio faltan,
 como minimo, las siguientes capacidades:
 
-- Productos, categorias y unidades de medida.
+- Empresa, sucursales, productos, categorias, marcas y unidades de medida.
 - Clientes comerciales, contactos y domicilios.
 - Listas de precios, descuentos y condiciones comerciales.
 - Depositos, existencias y movimientos de inventario.
@@ -124,6 +150,7 @@ como minimo, las siguientes capacidades:
 - Preparacion, rutas, repartos y entregas.
 - Cobranzas, cuentas corrientes y medios de pago.
 - Indicadores operativos y comerciales.
+- Recetas, produccion, lotes y vencimientos.
 
 Estas capacidades son un mapa inicial, no un esquema de datos aprobado. Deben
 priorizarse a partir de los flujos reales del negocio.
@@ -171,13 +198,15 @@ lo justifiquen.
 Modulos iniciales del backend:
 
 1. Identidad y acceso.
-2. Productos y categorias.
-3. Clientes y domicilios.
-4. Precios y condiciones comerciales.
-5. Pedidos.
-6. Inventario.
-7. Repartos y entregas.
-8. Cobranzas y reportes, en una etapa posterior.
+2. Empresa, sucursales, productos y categorias.
+3. Clientes, carteras y domicilios.
+4. Precios y condiciones comerciales por sucursal.
+5. Compras y recepciones.
+6. Pedidos.
+7. Inventario y composicion fisica.
+8. Produccion, lotes y trazabilidad.
+9. Repartos y entregas.
+10. Cobranzas y reportes, en una etapa posterior.
 
 Cada modulo debe encapsular sus reglas y exponerlas mediante la API comun. Los
 tres clientes consumen esa API, pero cada uno presenta flujos adecuados a su
@@ -191,7 +220,7 @@ de agregar mas proyectos o capas:
 1. Rotar y externalizar secretos.
 2. Preparar PostgreSQL y un ejecutor de migraciones reproducible.
 3. Implementar inicio de sesion, emision de tokens y autorizacion por roles.
-4. Modelar cliente, producto, lista de precios, pedido y detalle de pedido.
+4. Modelar empresa, sucursal, cliente, producto, lista de precios, pedido y detalle de pedido.
 5. Permitir crear o consultar un pedido desde B2B.
 6. Permitir revisar su estado desde Web Core.
 7. Cubrir el flujo con pruebas de integracion del backend y pruebas minimas de
@@ -202,13 +231,11 @@ de agregar mas proyectos o capas:
 
 Antes de ampliar la implementacion se deben resolver estas preguntas:
 
-- Que perfiles utilizaran Mobile y que operaciones necesitan sin conexion.
-- Si B2B atiende comercios, consumidores finales o ambos.
-- Como se calculan listas de precios, descuentos, impuestos y promociones.
-- Si el stock se reserva al tomar, aprobar, preparar o despachar un pedido.
-- Que estados y transiciones componen el ciclo de vida del pedido.
+- Que operaciones de Mobile necesitan funcionar sin conexion y como se resuelven conflictos.
+- Como se descomponen impuestos, descuentos y promociones al facturar; las listas actuales guardan precios finales.
 - Como se gestionan devoluciones, entregas parciales y cobranzas.
-- Si una instalacion manejara una sola empresa o multiples organizaciones.
+- Como se gestionan rutas, vehiculos, entrega y prueba de recepcion.
+- Como se controlan envases retornables cuando una distribuidora los necesite.
 
 ## Fuentes del repositorio
 

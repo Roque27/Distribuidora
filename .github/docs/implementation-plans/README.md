@@ -20,6 +20,28 @@ verificables. La arquitectura de referencia está en
 | 9 | `US009-plan.md` | Implementación | US008 | Implementada; integración PostgreSQL pendiente |
 | 10 | `US010-plan.md` | Implementación | US007-US009 | Implementada; integración PostgreSQL y concurrencia real pendientes |
 
+## Backlog funcional documentado
+
+Las historias US011-US019 ya definen requisitos de dominio, pero todavía no
+tienen planes de implementación aprobados. Deben planificarse y ejecutarse de a
+una, respetando este orden de dependencias:
+
+| Historia | Capacidad | Dependencias principales | Estado |
+| --- | --- | --- | --- |
+| US011 | Catálogo, unidades y presentaciones | US007, US009 | Plan pendiente |
+| US012 | Empresa, sucursales e inventario | US011 | Plan pendiente |
+| US013 | Proveedores, compras y recepciones | US012 | Plan pendiente |
+| US014 | Listas y precios por sucursal | US011, US012 | Plan pendiente |
+| US015 | Clientes, accesos, carteras y preventista | US004, US009, US010, US014 | Plan pendiente |
+| US016 | Toma de pedidos por sucursal | US011, US014, US015 | Plan pendiente |
+| US017 | Ajustes, reservas, preparación y despacho | US012, US016 | Plan pendiente |
+| US018 | Recetas y producción | US011, US012 | Plan pendiente |
+| US019 | Lotes, vencimientos y trazabilidad | US012, US013, US017, US018 | Plan pendiente |
+
+`PREVENTISTA` se incorpora durante US015 mediante migración, bootstrap y
+autorización incrementales. No se editan V003/V004 ni se consideran completas
+esas ampliaciones antes de ejecutar el plan correspondiente.
+
 ## Reglas para agentes
 
 1. Ejecutar un solo plan por cambio o pull request.
