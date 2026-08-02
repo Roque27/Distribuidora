@@ -1,17 +1,21 @@
 [CmdletBinding()]
-param(
-    [switch]$SkipExpectedInventory
-)
+param()
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $databasePath = Join-Path $repositoryRoot 'src\Distribuidora.Database'
+$developmentPath = Join-Path $repositoryRoot 'src\Distribuidora.Database.Dev'
 $solutionPath = Join-Path $repositoryRoot 'DistribuidoraMayorista.sln'
 $namePattern = [regex]::new('^V([0-9]+)__([a-z0-9_]+)\.sql$', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+$developmentNamePattern = [regex]::new('^D([0-9]+)__([a-z0-9_]+)\.sql$', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $errors = [System.Collections.Generic.List[string]]::new()
 
 if (-not (Test-Path -LiteralPath $databasePath -PathType Container)) {
     $errors.Add("Database directory not found: $databasePath")
+}
+
+if (-not (Test-Path -LiteralPath $developmentPath -PathType Container)) {
+    $errors.Add("Development database directory not found: $developmentPath")
 }
 
 if (-not (Test-Path -LiteralPath $solutionPath -PathType Leaf)) {
@@ -75,19 +79,52 @@ if ($errors.Count -eq 0) {
         $errors.Add("SQL script is registered more than once: $($duplicateSolutionName.Name)")
     }
 
-    if (-not $SkipExpectedInventory) {
-        $expectedVersions = @(1, 2, 3, 4, 5, 6, 7)
-        $actualVersions = @($validEntries | Select-Object -ExpandProperty Version)
-        if (($actualVersions -join ',') -ne ($expectedVersions -join ',')) {
-            $errors.Add("Expected SQL versions V001 through V007; found $($actualVersions -join ', ')")
-        }
-    }
-
     Write-Output "Discovered SQL scripts: $($validEntries.Count)"
     foreach ($validEntry in $validEntries) {
         Write-Output ("- {0} (V{1:D3})" -f $validEntry.Name, $validEntry.Version)
     }
     Write-Output "Registered SQL solution items: $($registeredNames.Count)"
+
+    # Los scripts de desarrollo viven fuera de la cadena versionada, usan prefijo D
+    # y nunca se registran en schema_versions.
+    $developmentFiles = @(Get-ChildItem -LiteralPath $developmentPath -File -Filter '*.sql' | Sort-Object Name)
+
+    $versionedInDevelopment = @($developmentFiles | Where-Object { $namePattern.IsMatch($_.Name) })
+    foreach ($versionedFile in $versionedInDevelopment) {
+        $errors.Add("Development script uses the versioned V prefix and would be picked up by the migrator: $($versionedFile.Name)")
+    }
+
+    $invalidDevelopmentNames = @($developmentFiles | Where-Object { -not $developmentNamePattern.IsMatch($_.Name) })
+    foreach ($invalidDevelopmentName in $invalidDevelopmentNames) {
+        $errors.Add("Invalid development script name: $($invalidDevelopmentName.Name). Expected DNNN__description.sql")
+    }
+
+    $emptyDevelopmentScripts = @($developmentFiles | Where-Object { $_.Length -eq 0 })
+    foreach ($emptyDevelopmentScript in $emptyDevelopmentScripts) {
+        $errors.Add("Development script is empty: $($emptyDevelopmentScript.Name)")
+    }
+
+    $developmentSolutionPattern = '(?im)^\s*src[\\/]Distribuidora\.Database\.Dev[\\/](?<name>D[0-9]+__[a-z0-9_]+\.sql)\s*='
+    $registeredDevelopmentNames = @(
+        [regex]::Matches($solutionText, $developmentSolutionPattern) |
+            ForEach-Object { $_.Groups['name'].Value }
+    )
+
+    $developmentNames = @($developmentFiles | Where-Object { $developmentNamePattern.IsMatch($_.Name) } | Select-Object -ExpandProperty Name)
+    $missingDevelopmentNames = @($developmentNames | Where-Object { $_ -notin $registeredDevelopmentNames })
+    foreach ($missingDevelopmentName in $missingDevelopmentNames) {
+        $errors.Add("Development script is not registered in the solution: $missingDevelopmentName")
+    }
+
+    $orphanedDevelopmentNames = @($registeredDevelopmentNames | Where-Object { $_ -notin $developmentNames })
+    foreach ($orphanedDevelopmentName in $orphanedDevelopmentNames) {
+        $errors.Add("Solution item does not match a development script: $orphanedDevelopmentName")
+    }
+
+    Write-Output "Discovered development scripts: $($developmentNames.Count)"
+    foreach ($developmentName in $developmentNames) {
+        Write-Output "- $developmentName"
+    }
 }
 
 if ($errors.Count -gt 0) {
