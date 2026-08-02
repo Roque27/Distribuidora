@@ -14,6 +14,23 @@ public enum ResultadoRegistro
     ComposicionInsuficiente
 }
 
+/// <summary>
+/// Aplica un movimiento sobre una conexión y transacción que abre otro módulo.
+///
+/// Existe para que una recepción de compras confirme todos sus movimientos, sus
+/// renglones y el nuevo estado de la orden en una sola transacción, sin que la
+/// lógica de saldos y composición se duplique fuera de inventario.
+/// </summary>
+public interface IAplicadorMovimientos
+{
+    Task<(ResultadoRegistro Estado, ResultadoMovimiento? Movimiento)> AplicarEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        EfectoComposicion efecto,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IInventarioRepository
 {
     Task<(ResultadoRegistro Estado, ResultadoMovimiento? Movimiento)> RegistrarAsync(
@@ -67,13 +84,23 @@ public interface IInventarioRepository
         CancellationToken cancellationToken = default);
 }
 
-public sealed class NpgsqlInventarioRepository : IInventarioRepository
+public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicadorMovimientos
 {
     private readonly NpgsqlDataSource dataSource;
 
     public NpgsqlInventarioRepository(NpgsqlDataSource dataSource)
     {
         this.dataSource = dataSource;
+    }
+
+    public Task<(ResultadoRegistro Estado, ResultadoMovimiento? Movimiento)> AplicarEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        EfectoComposicion efecto,
+        CancellationToken cancellationToken = default)
+    {
+        return AplicarAsync(connection, transaction, solicitud, efecto, cancellationToken);
     }
 
     public async Task<(ResultadoRegistro Estado, ResultadoMovimiento? Movimiento)> RegistrarAsync(
