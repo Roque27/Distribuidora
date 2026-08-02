@@ -11,6 +11,15 @@ public static class AuthorizationPolicies
     public const string OperacionReparto = "OperacionReparto";
     public const string PortalCliente = "PortalCliente";
 
+    // Decisión D012. La política nombra la capacidad, no el rol: cuando exista
+    // un rol de depósito o de compras se le asignan estas políticas sin tocar
+    // ningún endpoint.
+    public const string CatalogoAdministrar = "CatalogoAdministrar";
+    public const string CatalogoConsultar = "CatalogoConsultar";
+    public const string InventarioConsultar = "InventarioConsultar";
+    public const string InventarioOperar = "InventarioOperar";
+    public const string InventarioAjustar = "InventarioAjustar";
+
     public static void Configure(AuthorizationOptions options)
     {
         options.FallbackPolicy = new AuthorizationPolicyBuilder()
@@ -35,5 +44,31 @@ public static class AuthorizationPolicies
             RoleCodes.Repartidor));
 
         options.AddPolicy(PortalCliente, policy => policy.RequireRole(RoleCodes.Cliente));
+
+        options.AddPolicy(CatalogoAdministrar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        options.AddPolicy(CatalogoConsultar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Directivo,
+            RoleCodes.Administracion,
+            RoleCodes.Vendedor));
+
+        options.AddPolicy(InventarioConsultar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Directivo,
+            RoleCodes.Administracion));
+
+        // Separadas de InventarioConsultar y entre si: hoy resuelven a los
+        // mismos dos roles, pero un futuro rol de deposito recibe Operar sin
+        // recibir Ajustar, que corrige saldos contra un conteo fisico.
+        options.AddPolicy(InventarioOperar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        options.AddPolicy(InventarioAjustar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
     }
 }

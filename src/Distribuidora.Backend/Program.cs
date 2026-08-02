@@ -47,6 +47,8 @@ builder.Services.AddOpenApi(options =>
 });
 builder.Services.AddDistribuidoraInfrastructure(builder.Configuration);
 builder.Services.AddDistribuidoraIdentity(builder.Configuration);
+builder.Services.AddDistribuidoraCatalogo();
+builder.Services.AddDistribuidoraInventario();
 
 var app = builder.Build();
 

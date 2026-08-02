@@ -18,10 +18,20 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database", "D
 		src\Distribuidora.Database\V001__create_schema_versions.sql = src\Distribuidora.Database\V001__create_schema_versions.sql
 		src\Distribuidora.Database\V002__create_admin_user.sql = src\Distribuidora.Database\V002__create_admin_user.sql
 		src\Distribuidora.Database\V003__create_roles_and_usuarios.sql = src\Distribuidora.Database\V003__create_roles_and_usuarios.sql
-		src\Distribuidora.Database\V004__seed_default_usuarios.sql = src\Distribuidora.Database\V004__seed_default_usuarios.sql
 		src\Distribuidora.Database\V005__extend_schema_versions.sql = src\Distribuidora.Database\V005__extend_schema_versions.sql
 		src\Distribuidora.Database\V006__create_identity_lookup_indexes.sql = src\Distribuidora.Database\V006__create_identity_lookup_indexes.sql
 		src\Distribuidora.Database\V007__create_user_sessions.sql = src\Distribuidora.Database\V007__create_user_sessions.sql
+		src\Distribuidora.Database\V008__create_catalogo_productos.sql = src\Distribuidora.Database\V008__create_catalogo_productos.sql
+		src\Distribuidora.Database\V009__seed_tipos_medicion_unidades.sql = src\Distribuidora.Database\V009__seed_tipos_medicion_unidades.sql
+		src\Distribuidora.Database\V010__create_inventario.sql = src\Distribuidora.Database\V010__create_inventario.sql
+		src\Distribuidora.Database\V011__seed_motivos_ajuste.sql = src\Distribuidora.Database\V011__seed_motivos_ajuste.sql
+		src\Distribuidora.Database\README.md = src\Distribuidora.Database\README.md
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database.Dev", "Distribuidora.Database.Dev", "{C7D8E9F0-A1B2-4C3D-9E4F-0A1B2C3D4E5F}"
+	ProjectSection(SolutionItems) = preProject
+		src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql = src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql
+		src\Distribuidora.Database.Dev\README.md = src\Distribuidora.Database.Dev\README.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
@@ -93,5 +103,6 @@ Global
 		{9C4A2B17-7F5D-4D4A-9C38-1B7E6F2A8D90} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{A6E3C1F8-2B94-4A7D-8E51-6D0F9B3C2A84} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{B6C7D8E9-F0A1-4B2C-8D3E-9F0A1B2C3D4E} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{C7D8E9F0-A1B2-4C3D-9E4F-0A1B2C3D4E5F} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal
