@@ -39,6 +39,34 @@ public sealed class AuthorizationPolicyTests
             [AuthorizationPolicies.PortalCliente] = new[]
             {
                 RoleCodes.Cliente
+            },
+            [AuthorizationPolicies.CatalogoAdministrar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
+            },
+            [AuthorizationPolicies.CatalogoConsultar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Directivo,
+                RoleCodes.Administracion,
+                RoleCodes.Vendedor
+            },
+            [AuthorizationPolicies.InventarioConsultar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Directivo,
+                RoleCodes.Administracion
+            },
+            [AuthorizationPolicies.InventarioOperar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
+            },
+            [AuthorizationPolicies.InventarioAjustar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
             }
         };
 
