@@ -53,7 +53,14 @@ public sealed record ComposicionFisica(
     IReadOnlyList<EmpaqueEnDeposito> Empaques,
     IReadOnlyList<ContenedorEnDeposito> Contenedores)
 {
-    public bool Concilia => CantidadBase == CantidadCompuesta;
+    /// <summary>
+    /// Un producto simple no lleva desglose físico: se controla solo por su
+    /// cantidad base, así que no hay nada que conciliar y siempre concilia.
+    /// Informar lo contrario haría parecer inconsistente a todo el catálogo
+    /// simple.
+    /// </summary>
+    public bool Concilia =>
+        TipoFisico == Catalogo.TiposFisicos.Simple || CantidadBase == CantidadCompuesta;
 }
 
 /// <summary>

@@ -141,6 +141,30 @@ public sealed class ComposicionFisicaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UnProductoSimpleConcilaSinDesglosePorqueNoLoTiene()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var servicio = CrearServicio();
+        var idProducto = await CrearProductoAsync("S1", TiposFisicos.Simple, "UNIDAD");
+        var idUnidadPres = await CrearPresentacionAsync(idProducto, "S1U", 1, 1, "UNIDAD", esBase: true);
+
+        await servicio.IngresarAsync(
+            new SolicitudOperacion(idProducto, idDeposito, 240m, idUnidadPres, null, null, null), idUsuario);
+
+        var composicion = await servicio.ObtenerComposicionAsync(idProducto, idDeposito);
+
+        Assert.Equal(240m, composicion!.CantidadBase);
+        Assert.Empty(composicion.Contenedores);
+        Assert.True(
+            composicion.Concilia,
+            "Un producto simple no lleva desglose físico: informar que no concilia haría parecer inconsistente a todo el catálogo simple.");
+    }
+
+    [Fact]
     public async Task ElIngresoDeUnEmpaquetadoRegistraSusCajasCerradas()
     {
         if (!HayBase)
