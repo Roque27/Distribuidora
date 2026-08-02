@@ -74,6 +74,10 @@ lugar de duplicarlos.
 ## Inventario actual
 
 - `D001__seed_usuarios_desarrollo.sql` — seis usuarios de prueba, uno por rol.
+- `D002__datos_demo.sql` — empresa, dos sucursales, tres depositos, catalogo y
+  existencias iniciales para recorrer la aplicacion. Cubre los tres tipos
+  fisicos de producto, asi que sirve para ver las tres formas de composicion.
+  Es repetible: borra sus propios datos y los vuelve a crear.
 
 ## Advertencia sobre credenciales
 

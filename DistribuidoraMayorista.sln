@@ -31,6 +31,7 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database.Dev", "Distribuidora.Database.Dev", "{C7D8E9F0-A1B2-4C3D-9E4F-0A1B2C3D4E5F}"
 	ProjectSection(SolutionItems) = preProject
 		src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql = src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql
+		src\Distribuidora.Database.Dev\D002__datos_demo.sql = src\Distribuidora.Database.Dev\D002__datos_demo.sql
 		src\Distribuidora.Database.Dev\README.md = src\Distribuidora.Database.Dev\README.md
 	EndProjectSection
 EndProject
