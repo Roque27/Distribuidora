@@ -1,6 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import { login, logout, logoutAll, restoreSession } from './authClient.js'
+import Layout from './layout/Layout.jsx'
+import Panel from './paginas/Panel.jsx'
+import Categorias from './paginas/Categorias.jsx'
+import Marcas from './paginas/Marcas.jsx'
+import Productos from './paginas/Productos.jsx'
+import Producto from './paginas/Producto.jsx'
+import Existencias from './paginas/Existencias.jsx'
+import MovimientoProducto from './paginas/MovimientoProducto.jsx'
+import Organizacion from './paginas/Organizacion.jsx'
+import { SesionContexto } from './sesion.js'
 import './App.css'
+import './layout/layout.css'
+
+const ROLES_ADMINISTRADORES = ['ADMINISTRADOR', 'ADMINISTRACION']
 
 function App() {
   const [user, setUser] = useState(null)
@@ -34,6 +48,14 @@ function App() {
       mounted = false
     }
   }, [])
+
+  const sesion = useMemo(
+    () => ({
+      user,
+      puedeAdministrar: user ? ROLES_ADMINISTRADORES.includes(user.codigoRol) : false,
+    }),
+    [user],
+  )
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -69,45 +91,25 @@ function App() {
     }
   }
 
-  return (
-    <main className="application-shell">
-      <header className="application-header">
-        <span className="product-mark">D</span>
-        <div>
-          <p className="eyebrow">Distribuidora</p>
-          <h1>Centro de operaciones</h1>
-        </div>
-      </header>
-
-      {loading ? (
+  if (loading) {
+    return (
+      <main className="application-shell">
         <p className="status">Recuperando sesión.</p>
-      ) : user ? (
-        <section className="workspace" aria-labelledby="workspace-title">
+      </main>
+    )
+  }
+
+  if (!user) {
+    return (
+      <main className="application-shell">
+        <header className="application-header">
+          <span className="product-mark">D</span>
           <div>
-            <p className="eyebrow">Sesión activa</p>
-            <h2 id="workspace-title">{user.nombreUsuario}</h2>
-            <p className="role">{user.codigoRol}</p>
+            <p className="eyebrow">Distribuidora</p>
+            <h1>Centro de operaciones</h1>
           </div>
-          <dl className="user-details">
-            <div>
-              <dt>Usuario</dt>
-              <dd>{user.nombreUsuario}</dd>
-            </div>
-            <div>
-              <dt>Correo</dt>
-              <dd>{user.email}</dd>
-            </div>
-          </dl>
-          <div className="actions">
-            <button type="button" onClick={() => endSession(false)} disabled={submitting}>
-              Cerrar sesión
-            </button>
-            <button type="button" className="quiet-action" onClick={() => endSession(true)} disabled={submitting}>
-              Cerrar todas
-            </button>
-          </div>
-        </section>
-      ) : (
+        </header>
+
         <section className="sign-in" aria-labelledby="sign-in-title">
           <div className="sign-in-copy">
             <p className="eyebrow">Acceso interno</p>
@@ -123,8 +125,26 @@ function App() {
             <button type="submit" disabled={submitting}>{submitting ? 'Ingresando' : 'Ingresar'}</button>
           </form>
         </section>
-      )}
-    </main>
+      </main>
+    )
+  }
+
+  return (
+    <SesionContexto.Provider value={sesion}>
+      <Routes>
+        <Route element={<Layout onCerrarSesion={endSession} ocupado={submitting} />}>
+          <Route path="/" element={<Panel />} />
+          <Route path="/catalogo/categorias" element={<Categorias />} />
+          <Route path="/catalogo/marcas" element={<Marcas />} />
+          <Route path="/catalogo/productos" element={<Productos />} />
+          <Route path="/catalogo/productos/:idProducto" element={<Producto />} />
+          <Route path="/inventario/existencias" element={<Existencias />} />
+          <Route path="/inventario/:idProducto/:idDeposito" element={<MovimientoProducto />} />
+          <Route path="/organizacion" element={<Organizacion />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </SesionContexto.Provider>
   )
 }
 

@@ -1,0 +1,58 @@
+import { NavLink, Outlet } from 'react-router-dom'
+import { useSesion } from '../sesion.js'
+
+const NAVEGACION = [
+  { a: '/', titulo: 'Panel', exacto: true },
+  { a: '/inventario/existencias', titulo: 'Existencias' },
+  { a: '/catalogo/productos', titulo: 'Productos' },
+  { a: '/catalogo/categorias', titulo: 'Categorías' },
+  { a: '/catalogo/marcas', titulo: 'Marcas' },
+  { a: '/organizacion', titulo: 'Organización' },
+]
+
+export default function Layout({ onCerrarSesion, ocupado }) {
+  const { user, puedeAdministrar } = useSesion()
+
+  return (
+    <div className="app-layout">
+      <header className="app-topbar">
+        <div className="marca">
+          <span className="product-mark">D</span>
+          <div>
+            <p className="eyebrow">Distribuidora</p>
+            <strong>Centro de operaciones</strong>
+          </div>
+        </div>
+
+        <div className="sesion-actual">
+          <div>
+            <strong>{user.nombreUsuario}</strong>
+            <span className="role">{user.codigoRol}{puedeAdministrar ? '' : ' · solo consulta'}</span>
+          </div>
+          <button type="button" onClick={() => onCerrarSesion(false)} disabled={ocupado}>
+            Cerrar sesión
+          </button>
+        </div>
+      </header>
+
+      <div className="app-cuerpo">
+        <nav className="app-nav" aria-label="Secciones">
+          {NAVEGACION.map((entrada) => (
+            <NavLink
+              key={entrada.a}
+              to={entrada.a}
+              end={entrada.exacto}
+              className={({ isActive }) => (isActive ? 'nav-item nav-item-activo' : 'nav-item')}
+            >
+              {entrada.titulo}
+            </NavLink>
+          ))}
+        </nav>
+
+        <main className="app-contenido">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}

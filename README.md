@@ -120,13 +120,29 @@ Sistema de distribucion de productos de consumo masivo.
 - .NET SDK 9.
 - Node.js 24 LTS o compatible con Vite 8.
 - npm 10 o compatible.
-- PostgreSQL es necesario para ejecutar el backend y el migrador de base de
-  datos.
+- PostgreSQL 17 para ejecutar el backend y el migrador de base de datos.
+
+### PostgreSQL local con Docker
+
+```powershell
+docker volume create distribuidora-db-data
+docker run -d --name distribuidora-db --restart unless-stopped `
+  -e POSTGRES_PASSWORD=<password-local> -e POSTGRES_DB=distribuidora `
+  -v distribuidora-db-data:/var/lib/postgresql/data `
+  -p 5433:5432 postgres:17-alpine
+```
+
+Se publica en el puerto **5433** y no en el 5432 para no chocar con una
+instalacion nativa de PostgreSQL, que suele ocupar el puerto estandar. Si el
+5432 esta tomado y se publica ahi de todos modos, las conexiones a `localhost`
+van al servidor nativo sin ningun aviso: el sintoma es un error de
+autenticacion que no aparece en el log del contenedor.
 
 ## Estructura
 
 - `src/Distribuidora.Backend`: API ASP.NET Core.
-- `src/Distribuidora.Database`: scripts SQL versionados.
+- `src/Distribuidora.Database`: scripts SQL versionados de estructura.
+- `src/Distribuidora.Database.Dev`: scripts SQL solo para desarrollo local.
 - `src/Distribuidora.DatabaseMigrator`: CLI para validar, consultar y aplicar
 	migraciones PostgreSQL.
 - `src/Distribuidora.Web.Core`: interfaz para operaciones internas, puerto 3000.
@@ -219,7 +235,15 @@ variables de entorno. Para desarrollo local:
 
 ```powershell
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<cadena-local>" --project .\src\Distribuidora.DatabaseMigrator
+$env:DOTNET_ENVIRONMENT = "Development"
 ```
+
+`DOTNET_ENVIRONMENT` es obligatorio para que el migrador lea los User Secrets.
+A diferencia del backend, que recibe `ASPNETCORE_ENVIRONMENT=Development` desde
+`launchSettings.json`, el CLI arranca en `Production` de forma predeterminada y
+en ese entorno el proveedor de User Secrets no se registra. Sin esa variable el
+comando falla con `Falta la configuracion requerida
+ConnectionStrings:DefaultConnection` aunque el secreto exista.
 
 Tambien puede usarse una variable temporal de PowerShell:
 
@@ -236,3 +260,22 @@ numerico. `status` no modifica la base. `validate` comprueba nombres, orden y
 checksums locales y, si hay conexion configurada, valida los checksums del
 journal. El migrador usa un bloqueo advisory de PostgreSQL para evitar dos
 ejecuciones concurrentes.
+
+## Datos de desarrollo
+
+`src/Distribuidora.Database` contiene solo estructura. Los datos de prueba
+estan en `src/Distribuidora.Database.Dev`, se ejecutan con `psql` despues de
+aplicar las migraciones y no se registran en `schema_versions`:
+
+```powershell
+$env:PGPASSWORD = "<password-local>"
+psql -h localhost -p 5432 -U <usuario-local> -d <base-local> `
+     -v ON_ERROR_STOP=1 `
+     -f .\src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql
+Remove-Item Env:PGPASSWORD
+```
+
+`D001` crea seis usuarios de prueba, uno por rol, con passwords conocidos y
+publicados en el propio script. Es exclusivamente para bases locales; no debe
+ejecutarse en QA ni en produccion. El detalle esta en
+`src/Distribuidora.Database.Dev/README.md`.
