@@ -10,9 +10,10 @@ firma JWT, rate limiting y usuarios inactivos. Se agrego V006 para indices de
 busqueda case-insensitive.
 
 Queda pendiente probar el login completo contra PostgreSQL con los usuarios de
-V004 y validar el contrato HTTP con base accesible. Docker Desktop no estaba
-activo durante esta etapa; V004 permanece sin cambios por el alcance pragmatico
-acordado para US005. En el host local se verificaron `GET /health/live` con 200,
+prueba y validar el contrato HTTP con base accesible. Docker Desktop no estaba
+activo durante esta etapa. El seed de esos usuarios se movio a
+`src/Distribuidora.Database.Dev` y conserva sus credenciales por decision de
+alcance de US005. En el host local se verificaron `GET /health/live` con 200,
 la validacion de entrada con 400 y el sexto intento de login valido con 429;
 los cinco intentos previos llegaron a la capa de acceso a datos y fallaron con
 la conexion PostgreSQL deliberadamente no disponible.
@@ -91,8 +92,15 @@ parametrizado y access tokens JWT breves.
 - [x] V006 con indices unicos case-insensitive.
 - [x] Pruebas unitarias del slice de identidad.
 - [x] Validacion HTTP local de health, entrada invalida y sexto intento con 429.
-- [ ] Prueba HTTP de login valido contra PostgreSQL.
-- [ ] Pruebas de usuario inexistente e inactivo contra PostgreSQL.
+- [x] Prueba HTTP de login valido contra PostgreSQL 17.10, por nombre de usuario
+  y por email con distinta capitalizacion, ambas con 200 y access token de 416
+  caracteres.
+- [x] Password incorrecto y usuario inexistente devuelven 401 identico.
+- [x] `GET /api/auth/me` devuelve los claims del token y 401 sin credenciales.
+- [x] Prueba de usuario inactivo y rol inactivo contra PostgreSQL, con usuarios
+  y roles propios de la prueba que se borran al terminar. Incluye un caso de
+  control con usuario y rol activos: sin el, un hash mal construido haria pasar
+  los rechazos por el motivo equivocado.
 - [ ] Verificacion automatica de logs/DTOs sin secretos en una prueba de integracion.
 
 ## Validación

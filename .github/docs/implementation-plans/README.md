@@ -22,25 +22,44 @@ verificables. La arquitectura de referencia está en
 
 ## Backlog funcional documentado
 
-Las historias US011-US019 ya definen requisitos de dominio, pero todavía no
+Las historias US011-US020 ya definen requisitos de dominio, pero todavía no
 tienen planes de implementación aprobados. Deben planificarse y ejecutarse de a
 una, respetando este orden de dependencias:
 
-| Historia | Capacidad | Dependencias principales | Estado |
-| --- | --- | --- | --- |
-| US011 | Catálogo, unidades y presentaciones | US007, US009 | Plan pendiente |
-| US012 | Empresa, sucursales e inventario | US011 | Plan pendiente |
-| US013 | Proveedores, compras y recepciones | US012 | Plan pendiente |
-| US014 | Listas y precios por sucursal | US011, US012 | Plan pendiente |
-| US015 | Clientes, accesos, carteras y preventista | US004, US009, US010, US014 | Plan pendiente |
-| US016 | Toma de pedidos por sucursal | US011, US014, US015 | Plan pendiente |
-| US017 | Ajustes, reservas, preparación y despacho | US012, US016 | Plan pendiente |
-| US018 | Recetas y producción | US011, US012 | Plan pendiente |
-| US019 | Lotes, vencimientos y trazabilidad | US012, US013, US017, US018 | Plan pendiente |
+| Orden | Historia | Capacidad | Dependencias principales | Estado |
+| --- | --- | --- | --- | --- |
+| 1 | US011 | Catálogo, unidades y presentaciones | US007, US009 | `US011-plan.md` |
+| 2 | US012 | Empresa, sucursales, alcance de usuario e inventario | US011 | `US012-plan.md` |
+| 3 | US013 | Proveedores, compras y recepciones | US012 | Plan pendiente |
+| 4 | US014 | Listas, precios globales y override por sucursal | US011, US012 | Plan pendiente |
+| 5 | US020 | Administración de usuarios internos y credenciales | US008, US009, US010, US012 | Plan pendiente |
+| 6 | US015 | Clientes, accesos, carteras y preventista | US014, US020 | Plan pendiente |
+| 7 | US016 | Toma de pedidos por sucursal | US011, US014, US015 | Plan pendiente |
+| 8 | US017 | Ajustes, reservas, preparación y despacho | US012, US016 | Plan pendiente |
+| 9 | US018 | Recetas y producción | US011, US012 | Plan pendiente |
+| 10 | US019 | Lotes, vencimientos y trazabilidad | US012, US013, US017, US018 | Plan pendiente |
 
-`PREVENTISTA` se incorpora durante US015 mediante migración, bootstrap y
-autorización incrementales. No se editan V003/V004 ni se consideran completas
-esas ampliaciones antes de ejecutar el plan correspondiente.
+US020 se planifica antes de US015 porque esa historia asigna carteras y
+sucursales a usuarios internos que ninguna otra historia crea.
+
+## Decisiones transversales
+
+Antes de escribir cualquiera de esos planes, leer
+`../architecture/decisiones-transversales.md`. Fija tipos numéricos,
+alcance de sucursal, resolución de precios, surtido, idempotencia, numeración
+de documentos y avisos al usuario. Esas decisiones no se rediscuten dentro de
+un plan; si una resulta inadecuada, se actualiza ese documento y las historias
+afectadas.
+
+`PREVENTISTA` se incorpora durante US015: el rol mediante una migración
+incremental en `src/Distribuidora.Database`, y su usuario de prueba como un
+script nuevo en `src/Distribuidora.Database.Dev`. No se edita V003 ni se
+consideran completas esas ampliaciones antes de ejecutar el plan
+correspondiente.
+
+Los scripts de `src/Distribuidora.Database.Dev` son solo para bases locales de
+desarrollo: se ejecutan con `psql`, no se registran en `schema_versions` y no
+deben aplicarse en QA ni en producción.
 
 ## Reglas para agentes
 

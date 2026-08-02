@@ -11,9 +11,9 @@ indices de identidad.
 
 La ejecucion real contra PostgreSQL, la reejecucion idempotente, el bloqueo
 concurrente y la validacion de checksum en el journal quedan pendientes porque
-Docker Desktop no estaba disponible durante esta validacion. V004 sigue activo
-por el alcance pragmatico acordado para US005 y se incluye explicitamente en
-  la cadena actual de US007; V006 se agrega en US008.
+Docker Desktop no estaba disponible durante esta validacion. V004 formaba parte
+de la cadena de US007; luego se retiro hacia `src/Distribuidora.Database.Dev` y
+el numero 004 quedo vacante. V006 se agrega en US008.
 
 ## Objetivo
 
@@ -45,8 +45,8 @@ checksums y sustituya el proceso manual sin ejecutar DDL desde la API.
   `Distribuidora.DatabaseMigrator`; esperar hasta 30 segundos y luego fallar.
 - Una conexión dedicada mantiene el advisory lock durante toda la ejecución.
 - El runner envuelve cada script en una transacción solo si el archivo no
-  contiene control transaccional. Como transición, V004 conserva su transacción
-  interna si sigue activo; nuevos scripts no incluirán `BEGIN/COMMIT`.
+  contiene control transaccional. V004 conservaba su transacción interna y ya no
+  está en la cadena; nuevos scripts no incluirán `BEGIN/COMMIT`.
 - No ejecutar scripts retirados. La lista de retirados debe ser explícita,
   versionada y aprobada por US005, nunca inferida por ausencia. En el alcance
   actual V001-V005 son la cadena activa.
@@ -102,8 +102,22 @@ checksums y sustituya el proceso manual sin ejecutar DDL desde la API.
 - [x] Comandos `run`, `status` y `validate` implementados.
 - [x] Journal compatible con V001 y ampliado mediante V005.
 - [x] Bloqueo advisory y códigos de salida implementados.
-- [ ] Ejecucion real de `run` sobre PostgreSQL.
-- [ ] Pruebas de reejecucion, fallo, concurrencia y checksum divergente contra PostgreSQL.
+- [x] Ejecucion real de `run` sobre PostgreSQL 17.10: ocho scripts aplicados
+  sobre base vacia.
+- [x] Reejecucion idempotente: la segunda corrida aplica cero y omite ocho.
+- [x] `validate` con journal: checksums verificados contra la base.
+- [x] Bootstrap legado confirmado: V001-V003 quedan sin checksum porque V005
+  agrega la columna, y de V005 en adelante se registra. No se rellenan solos.
+- [x] Pruebas de fallo, concurrencia y checksum divergente contra PostgreSQL,
+  cada una sobre una base efimera creada y descartada por la prueba:
+  - Un script que falla a mitad no deja objetos creados ni registro en el
+    journal, no aplica los posteriores, y al corregirlo la cadena retoma.
+  - Dos ejecuciones simultaneas aplican la cadena una sola vez.
+  - El bloqueo rechaza una segunda ejecucion mientras esta tomado y la admite
+    al liberarse.
+  - Un checksum divergente en el journal detiene `validate`.
+  - Un script registrado y ausente del catalogo detiene la ejecucion, que es el
+    caso de V004 al retirarse, y borrar esa fila lo resuelve.
 - [ ] Publicacion y ejecucion desde un directorio distinto al repositorio.
 
 ## Validación
@@ -120,8 +134,9 @@ dotnet publish .\src\Distribuidora.DatabaseMigrator -c Release
 ## Condiciones de parada
 
 - No existe reconciliación aprobada de un ambiente con datos.
-- V002/V004 siguen activos con secretos conocidos; por decision de alcance de
-  US005, V004 permanece temporalmente en la cadena.
+- V004 salio de la cadena hacia la carpeta de desarrollo. Una base que ya lo
+  aplico debe eliminar esa fila de `schema_versions` antes de volver a ejecutar
+  el migrador.
 - El contenido de una versión aplicada difiere del repositorio.
 - Un script nuevo incluye transacciones internas contra la convención.
 

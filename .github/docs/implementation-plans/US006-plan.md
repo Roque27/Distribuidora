@@ -10,9 +10,9 @@ cuatro pruebas automatizadas. También se verificaron `/health/live` con HTTP
 PostgreSQL no está disponible.
 
 Queda pendiente probar readiness saludable contra una instancia PostgreSQL
-real y confirmar una cuenta de aplicación con privilegios mínimos. El
-saneamiento estricto de V004/US005 permanece diferido por decisión de alcance;
-no se modificaron esos seeds.
+real y confirmar una cuenta de aplicación con privilegios mínimos. El seed de
+usuarios salió de la cadena versionada hacia `src/Distribuidora.Database.Dev`;
+sus credenciales siguen publicadas por decisión de alcance de US005.
 
 ## Objetivo
 
@@ -22,7 +22,8 @@ liveness y readiness sin incorporar persistencia de dominio.
 ## Precondiciones
 
 - Para el backend, `appsettings*.json` no contiene valores utilizables de
-  conexión ni pepper; el saneamiento estricto de V004/US005 queda diferido.
+  conexión ni pepper; el seed de desarrollo sí conserva los suyos por decisión
+  de alcance de US005.
 - La cuenta de aplicación con privilegios mínimos se confirmará al ejecutar la
   integración PostgreSQL real.
 - Docker o una instancia PostgreSQL de pruebas estará disponible para cerrar la
@@ -91,7 +92,8 @@ dotnet user-secrets list --project .\src\Distribuidora.Backend
 En integración:
 
 - `/health/live` devuelve 200 sin PostgreSQL.
-- `/health/ready` devuelve 503 sin PostgreSQL; falta verificar 200 con PostgreSQL.
+- `/health/ready` devuelve 503 sin PostgreSQL y 200 con PostgreSQL 17.10
+  accesible, verificado el 2026-07-31.
 - Resolver `NpgsqlDataSource` dos veces devuelve la misma instancia.
 - Los errores de configuración nombran la clave pero no su valor.
 

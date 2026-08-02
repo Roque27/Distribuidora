@@ -83,4 +83,4 @@ verificable y la documentación no promete un proyecto compilable inexistente.
 - [x] El validador automatizable comprueba inventario, nombres, duplicados y correspondencia con la solución.
 - [x] US002 describe una carpeta de solución SQL, no un proyecto compilable.
 - [x] `dotnet sln` y `dotnet build` fueron validados.
-- [ ] Idempotencia validada contra PostgreSQL; queda para la prueba de base de datos correspondiente.
+- [x] Idempotencia validada contra PostgreSQL 17.10: la cadena completa se aplicó dos veces y la segunda no repitió ningún script.

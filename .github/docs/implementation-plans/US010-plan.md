@@ -126,10 +126,22 @@ Implementado y probado localmente:
   `credentials: include`; el access token permanece solo en memoria y los
   refresh concurrentes se coordinan por cliente.
 
-Pendiente de verificación en infraestructura:
+Verificado contra PostgreSQL 17.10:
 
-- Aplicar V007 contra PostgreSQL real y probar concurrencia de dos rotaciones
-  sobre la misma fila.
+- V007 aplicado por el migrador; `sesiones_usuario` operativa.
+- Login crea sesión y entrega el refresh solo por cookie `distribuidora-refresh`.
+- `POST /api/auth/refresh` rota el token y devuelve uno distinto del anterior.
+- `POST /api/auth/logout` responde 204 y el refresh posterior devuelve 401.
+- La base almacena únicamente hashes SHA-256 de 32 bytes, ningún token original.
+
+- Dos rotaciones simultáneas del mismo refresh token: rota como máximo una, la
+  familia queda revocada, ningún token emitido en la carrera sigue sirviendo y
+  el original pasa a reconocerse como reutilización. La prueba tiene filo:
+  quitando el `FOR UPDATE OF s` del repositorio falla en cuatro de cada seis
+  corridas. Es una carrera real, así que no detecta la regresión siempre; no
+  conviene relajar la aserción de que rota como máximo una.
+
+Pendiente de verificación en infraestructura:
 - Ejecutar comprobaciones HTTP con cookies y navegación desde Web Core, B2B y
   Mobile en los orígenes aprobados.
 - Integrar la revocación con futuros cambios de contraseña o baja de usuario.

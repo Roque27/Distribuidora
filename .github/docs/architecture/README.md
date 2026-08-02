@@ -128,14 +128,19 @@ Las historias US011-US019 establecen las siguientes decisiones de producto:
 
 - Cada instalacion administra una empresa con multiples sucursales y depositos.
 - Catalogo, marcas, clientes y proveedores son globales para la empresa.
-- Surtido e importes de listas de precios se configuran por sucursal.
+- Los importes de una lista de precios son globales; una sucursal puede
+  sobrescribirlos y puede excluir productos de su surtido.
 - Cada pedido, orden de compra y orden de produccion pertenece a una sucursal.
-- Los documentos usan numeracion global de empresa.
+- Los documentos usan numeracion global de empresa y admiten huecos.
 - Los usuarios internos tienen una o mas sucursales asignadas.
 - Un cliente comercial posee sucursal principal y puede ser habilitado en otras.
 - Un pedido nunca mezcla clientes ni sucursales.
 - Las transferencias entre sucursales quedan fuera del MVP.
 - La instalacion utiliza una moneda configurable, dos decimales y redondeo al par.
+
+Las decisiones que atraviesan varias historias estan en
+`decisiones-transversales.md`: tipos numericos, alcance de sucursal, resolucion
+de precios, surtido, idempotencia, numeracion de documentos y avisos.
 
 ## Capacidades de dominio pendientes
 
@@ -159,9 +164,12 @@ priorizarse a partir de los flujos reales del negocio.
 
 ### Seguridad
 
-- Los scripts versionados contienen credenciales de desarrollo y describen las
-  credenciales usadas para generar hashes de prueba. Deben considerarse
-  expuestas, rotarse y eliminarse del codigo.
+- Los scripts versionados ya no contienen credenciales: el seed de usuarios de
+  prueba se movio a `src/Distribuidora.Database.Dev`, fuera de la cadena de
+  migraciones. Ese script conserva por decision del equipo los passwords de
+  prueba, sus hashes y el pepper con que se generaron. Esas credenciales deben
+  considerarse conocidas y limitarse a bases locales de desarrollo; un ambiente
+  compartido necesita usuarios generados con salt aleatorio y pepper propio.
 - Los secretos deben llegar por variables de entorno, secretos locales o un
   gestor de secretos.
 - La aplicacion no debe conectarse con el usuario administrador de PostgreSQL;
@@ -176,9 +184,12 @@ priorizarse a partir de los flujos reales del negocio.
 
 - El ejecutor de migraciones registra orden, checksums y resultados de los
   scripts versionados.
-- El script V004 vuelve a crear defensivamente estructuras de V003. Esto puede
-  ocultar una instalacion incompleta. Una migracion debe depender del orden y
-  fallar claramente cuando falta una version anterior.
+- La cadena versionada contiene solo estructura. El seed de desarrollo salio de
+  V004 y dejo de recrear defensivamente estructuras de V003: ahora verifica sus
+  requisitos previos y falla si faltan. El numero 004 queda vacante; el migrador
+  ordena por version y no exige numeracion contigua.
+- Una base donde V004 ya se habia aplicado necesita eliminar esa fila de
+  `schema_versions` antes de volver a ejecutar el migrador.
 - Debe adoptarse un unico mecanismo de migraciones, por ejemplo DbUp, Flyway,
   FluentMigrator o migraciones de EF Core, segun la estrategia de persistencia.
 
@@ -245,7 +256,7 @@ Antes de ampliar la implementacion se deben resolver estas preguntas:
 - `src/Distribuidora.Database/V001__create_schema_versions.sql`
 - `src/Distribuidora.Database/V002__create_admin_user.sql`
 - `src/Distribuidora.Database/V003__create_roles_and_usuarios.sql`
-- `src/Distribuidora.Database/V004__seed_default_usuarios.sql`
+- `src/Distribuidora.Database.Dev/D001__seed_usuarios_desarrollo.sql`
 - `src/Distribuidora.Database/V007__create_user_sessions.sql`
 - `src/Distribuidora.Backend/Controllers/AuthController.cs`
 - `src/Distribuidora.Backend/Identity/Sessions/`

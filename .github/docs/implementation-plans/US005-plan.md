@@ -104,7 +104,30 @@ productivo.
 
 ## Evolución posterior
 
-US015 requiere un usuario de desarrollo `PREVENTISTA`. El bootstrap seguro
-definido por este plan debe ampliar su catálogo cuando la migración incremental
-del rol esté disponible. No se modifica V004 ni se versiona una credencial
-conocida para incorporar ese usuario.
+US015 requiere un usuario de desarrollo `PREVENTISTA`. Debe agregarse como un
+script nuevo en `src/Distribuidora.Database.Dev`, junto al resto del seed de
+desarrollo, y la migración incremental del rol va en la cadena versionada.
+
+## Estado de implementación
+
+Decisión del equipo posterior a este plan: los passwords de prueba se conservan
+publicados. En lugar de retirar las credenciales, el seed se aisló de la cadena
+versionada para que ningún despliegue las aplique.
+
+- [x] Paso 3: `appsettings.Development.json` y `appsettings.json` sin pepper ni cadena de conexión.
+- [x] Seed fuera de la cadena versionada: `src/Distribuidora.Database.Dev/D001__seed_usuarios_desarrollo.sql`.
+- [x] El seed ya no crea tablas ni roles; verifica sus requisitos previos y falla con un mensaje explícito.
+- [x] El prefijo `D` impide que el catálogo del migrador acepte estos scripts.
+- [x] El validador comprueba la separación entre ambas carpetas.
+- [x] Hashes del seed regenerados: los originales no correspondían a los passwords documentados y ningún usuario de prueba habría podido iniciar sesión.
+- [x] `DevelopmentSeedPasswordTests` verifica en cada build que cada hash del seed valide con su password documentado.
+- [ ] Paso 1: inventario y rotación de las credenciales publicadas. **Descartado por decisión del equipo**; las credenciales siguen expuestas a propósito y solo deben usarse en bases locales.
+- [ ] Paso 2: reconciliación de V002 y V004 por ambiente.
+- [ ] Paso 4: script incremental con cuentas separadas de migración y aplicación con privilegios mínimos.
+- [ ] Paso 6: comando de bootstrap Development-only con salt aleatorio y entrada segura.
+- [ ] Paso 7: señal `debe_cambiar_password`.
+- [ ] Paso 8: retirar passwords, pepper y hashes de la documentación. **Descartado**, misma decisión.
+
+La comprobación `git grep` de la sección Validación sigue devolviendo
+coincidencias, y así se mantiene mientras la decisión esté vigente. Los pasos 4
+y 6 continúan pendientes y son los que harían falta para un ambiente compartido.
