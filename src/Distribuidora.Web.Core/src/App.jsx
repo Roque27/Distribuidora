@@ -9,6 +9,10 @@ import Productos from './paginas/Productos.jsx'
 import Producto from './paginas/Producto.jsx'
 import Existencias from './paginas/Existencias.jsx'
 import MovimientoProducto from './paginas/MovimientoProducto.jsx'
+import Proveedores from './paginas/Proveedores.jsx'
+import OrdenesCompra from './paginas/OrdenesCompra.jsx'
+import OrdenCompra from './paginas/OrdenCompra.jsx'
+import RecepcionDirecta from './paginas/RecepcionDirecta.jsx'
 import Organizacion from './paginas/Organizacion.jsx'
 import { SesionContexto } from './sesion.js'
 import './App.css'
@@ -140,6 +144,10 @@ function App() {
           <Route path="/catalogo/productos/:idProducto" element={<Producto />} />
           <Route path="/inventario/existencias" element={<Existencias />} />
           <Route path="/inventario/:idProducto/:idDeposito" element={<MovimientoProducto />} />
+          <Route path="/compras/proveedores" element={<Proveedores />} />
+          <Route path="/compras/ordenes" element={<OrdenesCompra />} />
+          <Route path="/compras/ordenes/:idOrden" element={<OrdenCompra />} />
+          <Route path="/compras/recepciones/directa" element={<RecepcionDirecta />} />
           <Route path="/organizacion" element={<Organizacion />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

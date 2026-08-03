@@ -7,6 +7,9 @@ const NAVEGACION = [
   { a: '/catalogo/productos', titulo: 'Productos' },
   { a: '/catalogo/categorias', titulo: 'Categorías' },
   { a: '/catalogo/marcas', titulo: 'Marcas' },
+  { a: '/compras/ordenes', titulo: 'Órdenes de compra' },
+  { a: '/compras/recepciones/directa', titulo: 'Recepción directa' },
+  { a: '/compras/proveedores', titulo: 'Proveedores' },
   { a: '/organizacion', titulo: 'Organización' },
 ]
 

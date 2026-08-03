@@ -147,25 +147,53 @@ recibido.
   `IAplicadorMovimientos`, implementado por el repositorio de inventario y
   registrado como la misma instancia que `IInventarioRepository`.
 - [x] Modelo de dominio de compras y su máquina de estados.
-- [ ] Proveedores y órdenes de compra con su ciclo de estados.
-- [ ] Recepciones atómicas, parciales, directas y con costo real.
-- [ ] Políticas nuevas y matriz de autorización ampliada.
-- [ ] Endpoints y pantallas de Web Core.
-- [ ] Pruebas de atomicidad, concurrencia e idempotencia contra PostgreSQL.
+- [x] Proveedores y órdenes de compra con su ciclo de estados.
+  `NpgsqlProveedorRepository` asigna el código interno en la misma sentencia que
+  el alta, tomando el identificador de la secuencia antes de insertar. La
+  instantánea del renglón se escribe al emitir, en la misma transacción que el
+  cambio de estado: una orden emitida sin factor pactado no podría recibirse.
+- [x] Recepciones atómicas, parciales, directas y con costo real.
+  `NpgsqlRecepcionRepository.ConfirmarAsync` bloquea la orden y sus renglones,
+  controla lo pendiente, aplica los movimientos con
+  `IAplicadorMovimientos.AplicarEnTransaccionAsync` y escribe las filas de
+  recepción y el nuevo estado, todo en una transacción. El número de recepción
+  se sella en el `id_referencia` de cada movimiento dentro de esa transacción,
+  porque recién ahí existe.
+- [x] Políticas nuevas y matriz de autorización ampliada. `ComprasOperar` y
+  `ComprasExcepcion` según D012, con la matriz de roles cubierta por
+  `AuthorizationPolicyTests`.
+- [x] Endpoints y pantallas de Web Core. Proveedores, órdenes con su detalle y
+  recepción por renglón, y recepción directa. La confirmación viaja con
+  `Idempotency-Key` generada por el cliente.
+- [x] Pruebas de atomicidad, concurrencia e idempotencia contra PostgreSQL:
+  dieciséis casos en `ComprasIntegracionTests`.
+
+## Lo que quedó fuera y por qué
+
+- **Un renglón rechazado por completo no se registra.** El `CHECK`
+  `ck_recepcion_renglon_cantidad` de V012 exige `cantidad_recibida > 0`, así que
+  el rechazo se informa junto a una cantidad aceptada o en la observación de la
+  recepción. Admitir un renglón con cero recibido y algo rechazado necesita un
+  script nuevo que relaje el `CHECK` a `cantidad_recibida + cantidad_rechazada > 0`.
+- **Las cantidades son enteros de presentaciones.** Igual que en inventario: la
+  fracción la aporta el factor, no el conteo de bultos. Una bolsa de 25,5 kg
+  llega a la unidad base fraccionada sin que se pidan media bolsa.
+- **No hay pantalla de edición de un borrador.** El endpoint `PUT` existe y
+  reemplaza los renglones; Web Core hoy crea, emite, recibe y cancela.
 
 ## Punto de retomada
 
-Lo hecho está verificado y commiteado; el esquema ya está aplicado en la base de
-desarrollo. Se retoma en el **paso 4 de la secuencia**: el módulo `Compras`,
-sobre `src/Distribuidora.Backend/Compras/ComprasModels.cs`, que ya define el
-modelo y las transiciones admitidas.
+US013 está completa. La cadena versionada llega a V012 y no se agregaron
+scripts: todo el trabajo fue de aplicación.
 
-Los repositorios siguen el patrón de `Catalogo` e `Inventario`: Npgsql con SQL
-parametrizado, `Resultado<T>` para los errores de dominio y las reglas que
-cruzan tablas en el servicio.
+La próxima historia del backlog es **US014**. Lo que deja US013 para
+reutilizar:
 
-La confirmación de una recepción abre su propia conexión y transacción, y llama
-a `IAplicadorMovimientos.AplicarEnTransaccionAsync` por cada renglón antes de
-escribir las filas de recepción y el nuevo estado de la orden. Esa es la parte
-que la prueba de atomicidad tiene que demostrar: si el último movimiento falla,
-no queda ninguno de los anteriores ni cambia el estado.
+- `IAplicadorMovimientos` es el punto por el que cualquier módulo participa de
+  la transacción de inventario sin duplicar la lógica de saldos y composición.
+  Pedidos y producción lo van a necesitar igual.
+- El patrón de confirmación —bloquear el documento, controlar el saldo con la
+  fila tomada, aplicar, escribir y recién ahí derivar el estado— es el mismo que
+  pide US017 para la preparación de pedidos.
+- La numeración de D006 ya tiene dos secuencias en uso; una tercera se agrega
+  del mismo modo, con su prefijo legible y huecos admitidos.

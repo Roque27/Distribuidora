@@ -19,6 +19,8 @@ public static class AuthorizationPolicies
     public const string InventarioConsultar = "InventarioConsultar";
     public const string InventarioOperar = "InventarioOperar";
     public const string InventarioAjustar = "InventarioAjustar";
+    public const string ComprasOperar = "ComprasOperar";
+    public const string ComprasExcepcion = "ComprasExcepcion";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -68,6 +70,17 @@ public static class AuthorizationPolicies
             RoleCodes.Administracion));
 
         options.AddPolicy(InventarioAjustar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        options.AddPolicy(ComprasOperar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        // Separada de ComprasOperar porque US013 exige autorizacion especifica
+        // para la recepcion directa y para el costo real divergente: quien carga
+        // una recepcion normal no necesariamente puede saltear la orden.
+        options.AddPolicy(ComprasExcepcion, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion));
     }

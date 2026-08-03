@@ -58,6 +58,12 @@ public sealed record Proveedor(
     string? ContactoEmail,
     bool Activo);
 
+public sealed record ProveedorProducto(
+    int IdProveedor,
+    int IdProducto,
+    int? IdPresentacion,
+    string CodigoProveedor);
+
 public sealed record RenglonOrden(
     int IdRenglon,
     int IdOrden,
@@ -142,4 +148,22 @@ public sealed record SolicitudRecepcion(
     bool EsDirecta,
     string? Motivo,
     string? Observacion,
-    IReadOnlyList<SolicitudRenglonRecepcion> Renglones);
+    IReadOnlyList<SolicitudRenglonRecepcion> Renglones)
+{
+    /// <summary>
+    /// Recepción directa que complementa a otra contra orden. Es como se separa
+    /// una sobreentrega: lo pendiente entra contra la orden y el excedente queda
+    /// aparte, con las dos partes referenciándose.
+    /// </summary>
+    public int? IdRecepcionOrigen { get; init; }
+}
+
+public sealed record FiltroOrdenes(
+    int? IdProveedor,
+    int? IdSucursal,
+    string? Estado,
+    int? IdProducto,
+    DateTimeOffset? Desde,
+    DateTimeOffset? Hasta,
+    int Numero,
+    int Tamano);
