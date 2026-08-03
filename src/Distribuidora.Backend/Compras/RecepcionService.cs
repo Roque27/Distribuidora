@@ -14,8 +14,6 @@ public sealed record RecepcionConfirmada(
 
 public sealed class RecepcionService
 {
-    private const int DecimalesImporte = 2;
-
     private readonly IRecepcionRepository recepciones;
     private readonly IOrdenCompraRepository ordenes;
     private readonly IProveedorRepository proveedores;
@@ -347,11 +345,11 @@ public sealed class RecepcionService
                         "Registrar un costo real exige la autorización de administración.");
                 }
 
-                if (costoReal < 0 || !Cantidades.RespetaPrecision(costoReal, DecimalesImporte))
+                if (costoReal < 0 || !Importes.RespetaPrecision(costoReal))
                 {
                     return ErrorRenglones(
                         ErroresCompras.DatosInvalidos,
-                        $"El costo real no puede ser negativo ni tener más de {DecimalesImporte} decimales.");
+                        $"El costo real no puede ser negativo ni tener más de {Importes.Decimales} decimales.");
                 }
             }
 

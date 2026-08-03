@@ -12,12 +12,6 @@ public sealed record SolicitudOrdenCompra(
 
 public sealed class OrdenCompraService
 {
-    /// <summary>
-    /// Decimales de un importe. Las compras usan la moneda única de la
-    /// instalación, así que no hay una escala por documento que consultar.
-    /// </summary>
-    private const int DecimalesImporte = 2;
-
     private readonly IOrdenCompraRepository ordenes;
     private readonly IProveedorRepository proveedores;
     private readonly IAdministracionRepository administracion;
@@ -202,8 +196,8 @@ public sealed class OrdenCompraService
     }
 
     /// <summary>
-    /// Valida proveedor, sucursal y renglones, y calcula los importes. Los
-    /// subtotales se redondean a la escala monetaria y el total se arma sumando
+    /// Valida proveedor, sucursal y renglones, y calcula los importes. El
+    /// redondeo ocurre una sola vez sobre cada subtotal, y el total suma
     /// subtotales ya redondeados: es lo que después cuadra con el documento.
     /// </summary>
     private async Task<Resultado<IReadOnlyList<RenglonParaGuardar>>> PrepararAsync(
@@ -256,11 +250,10 @@ public sealed class OrdenCompraService
                     ErroresCompras.DatosInvalidos);
             }
 
-            if (renglon.CostoUnitario < 0
-                || !Cantidades.RespetaPrecision(renglon.CostoUnitario, DecimalesImporte))
+            if (renglon.CostoUnitario < 0 || !Importes.RespetaPrecision(renglon.CostoUnitario))
             {
                 return Error(
-                    $"El costo unitario no puede ser negativo ni tener más de {DecimalesImporte} decimales.",
+                    $"El costo unitario no puede ser negativo ni tener más de {Importes.Decimales} decimales.",
                     ErroresCompras.DatosInvalidos);
             }
 
@@ -297,7 +290,7 @@ public sealed class OrdenCompraService
                 renglon.IdPresentacion,
                 renglon.Cantidad,
                 renglon.CostoUnitario,
-                decimal.Round(renglon.Cantidad * renglon.CostoUnitario, DecimalesImporte, MidpointRounding.AwayFromZero)));
+                Importes.Redondear(renglon.Cantidad * renglon.CostoUnitario)));
         }
 
         return Resultado<IReadOnlyList<RenglonParaGuardar>>.Exito(renglones);
