@@ -2,28 +2,55 @@
 
 ## Project overview
 
-This workspace contains the `Distribuidora` system for distributing consumer products. At present, the repository has a single `README.md` file and no other visible source or build files.
+This workspace contains the `Distribuidora` system: a wholesale distribution
+platform for consumer products. The repository holds the full implementation —
+backend, database scripts and three web clients — not just documentation.
 
-## What Copilot should do
+```text
+src/Distribuidora.Backend           ASP.NET Core 9 API (controllers, domain services, Npgsql repositories)
+src/Distribuidora.Database          Versioned schema scripts, VNNN__descripcion.sql
+src/Distribuidora.Database.Dev      Development seed and demo data, never applied by the migrator
+src/Distribuidora.DatabaseMigrator  CLI that validates and applies the versioned scripts
+src/Distribuidora.Web.Core          React + Vite internal back office
+src/Distribuidora.Web.B2B           React + Vite customer portal
+src/Distribuidora.Mobile            React + Vite mobile client
+tests/                              xUnit test projects for the backend and the migrator
+.github/docs/                       User stories, implementation plans and cross-cutting decisions
+```
 
-- Help the user based on available workspace files.
-- Prefer asking clarifying questions when essential files or configuration are missing.
-- Avoid inventing project structure, build systems, or technologies not present in the workspace.
+## Ground rules
 
-## How to work in this workspace
+- **No ORM.** Data access is Npgsql with parameterised SQL. There is no
+  `DbContext`, no Entity Framework and no LINQ-to-SQL anywhere.
+- **Schema changes are new versioned scripts.** Applied scripts are immutable;
+  a correction means a new `VNNN` file, never an edit to an existing one.
+- **Domain services never reference ASP.NET.** They return `Resultado<T>` with a
+  domain error code, and controllers translate that code to an HTTP status.
+- **Authorisation is by policy, not by role list.** Endpoints declare a policy
+  from `AuthorizationPolicies`; the roles behind it live in decision D012.
+- **Code, identifiers and comments are in Spanish** inside the domain modules,
+  matching the surrounding files. Comments explain why, not what.
 
-- Use `README.md` as the only documented source of project context.
-- If the user asks for implementation, first confirm whether additional source files or the full repository root are available.
-- Do not assume language, framework, or tooling unless the user provides evidence.
+## Before implementing
 
-## When asking for more information
+Read the relevant story in `.github/docs/user-stories/` and its plan in
+`.github/docs/implementation-plans/`. Cross-cutting rules — numeric types,
+idempotency, document numbering, authorisation — live in
+`.github/docs/architecture/decisiones-transversales.md` and take precedence over
+inference from the code.
 
-If the user requests code changes or debugging and the workspace lacks source files, ask:
+## Validation
 
-- "Can you provide the project source files or the root folder containing the implementation?"
-- "Do you have a specific language, framework, or build configuration for this repository?"
+```powershell
+dotnet build .\DistribuidoraMayorista.sln
+dotnet test .\DistribuidoraMayorista.sln
+.\scripts\validate-database-scripts.ps1
+dotnet run --project .\src\Distribuidora.DatabaseMigrator -- run
+npm run lint --prefix .\src\Distribuidora.Web.Core
+npm run build --prefix .\src\Distribuidora.Web.Core
+```
 
-## Notes
-
-- This workspace currently does not expose any build, test, or configuration files.
-- Treat the repository as incomplete until more files are provided.
+Integration tests read the connection string from
+`DISTRIBUIDORA_TEST_CONNECTION`; without it they return without asserting, so a
+green run does not prove they executed. Application secrets live in User
+Secrets, never in the repository.
