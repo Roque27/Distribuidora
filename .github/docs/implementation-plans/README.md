@@ -30,8 +30,8 @@ una, respetando este orden de dependencias:
 | --- | --- | --- | --- | --- |
 | 1 | US011 | Catálogo, unidades y presentaciones | US007, US009 | `US011-plan.md` |
 | 2 | US012 | Empresa, sucursales, alcance de usuario e inventario | US011 | `US012-plan.md` |
-| 3 | US013 | Proveedores, compras y recepciones | US012 | Plan pendiente |
-| 4 | US014 | Listas, precios globales y override por sucursal | US011, US012 | Plan pendiente |
+| 3 | US013 | Proveedores, compras y recepciones | US012 | `US013-plan.md` |
+| 4 | US014 | Listas, precios globales y override por sucursal | US011, US012 | `US014-plan.md` |
 | 5 | US020 | Administración de usuarios internos y credenciales | US008, US009, US010, US012 | Plan pendiente |
 | 6 | US015 | Clientes, accesos, carteras y preventista | US014, US020 | Plan pendiente |
 | 7 | US016 | Toma de pedidos por sucursal | US011, US014, US015 | Plan pendiente |
