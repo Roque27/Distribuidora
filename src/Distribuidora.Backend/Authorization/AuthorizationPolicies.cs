@@ -25,6 +25,7 @@ public static class AuthorizationPolicies
     public const string PreciosAdministrar = "PreciosAdministrar";
     public const string UsuariosAdministrar = "UsuariosAdministrar";
     public const string ClientesAdministrar = "ClientesAdministrar";
+    public const string PedidosTomar = "PedidosTomar";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -111,5 +112,14 @@ public static class AuthorizationPolicies
         options.AddPolicy(ClientesAdministrar, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion));
+
+        // El vendedor entra por esta politica y queda limitado a su cartera
+        // dentro del servicio: la restriccion sigue al rol y no a la pantalla.
+        // El cliente y el preventista toman pedidos desde el portal, con sus
+        // propias politicas.
+        options.AddPolicy(PedidosTomar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion,
+            RoleCodes.Vendedor));
     }
 }

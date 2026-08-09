@@ -31,6 +31,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database", "D
 		src\Distribuidora.Database\V015__create_rol_preventista.sql = src\Distribuidora.Database\V015__create_rol_preventista.sql
 		src\Distribuidora.Database\V016__create_clientes.sql = src\Distribuidora.Database\V016__create_clientes.sql
 		src\Distribuidora.Database\V017__create_accesos_cliente.sql = src\Distribuidora.Database\V017__create_accesos_cliente.sql
+		src\Distribuidora.Database\V018__create_pedidos.sql = src\Distribuidora.Database\V018__create_pedidos.sql
 		src\Distribuidora.Database\README.md = src\Distribuidora.Database\README.md
 	EndProjectSection
 EndProject
