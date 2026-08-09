@@ -78,12 +78,17 @@ lugar de duplicarlos.
   existencias iniciales para recorrer la aplicacion. Cubre los tres tipos
   fisicos de producto, asi que sirve para ver las tres formas de composicion.
   Es repetible: borra sus propios datos y los vuelve a crear.
+- `D003__datos_demo_clientes.sql` — usuario preventista, lista de precios con
+  importes y un override por sucursal, y dos clientes comerciales con sus
+  contactos, domicilios, sucursales habilitadas y asignaciones comerciales. Se
+  apoya en `D002` y tambien es repetible.
 
 ## Advertencia sobre credenciales
 
 `D001` contiene passwords de prueba en claro, sus hashes PBKDF2 y el pepper con
-el que se generaron. Es una decision explicita para agilizar el desarrollo local
-y aplica unicamente a este archivo.
+el que se generaron, y `D003` agrega el del usuario preventista con el mismo
+criterio. Es una decision explicita para agilizar el desarrollo local y aplica
+unicamente a esos dos archivos.
 
 Consecuencias, asumidas a conciencia:
 

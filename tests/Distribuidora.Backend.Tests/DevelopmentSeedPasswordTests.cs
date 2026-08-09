@@ -14,10 +14,15 @@ namespace Distribuidora.Backend.Tests;
 /// </summary>
 public sealed class DevelopmentSeedPasswordTests
 {
-    private const string SeedRelativePath =
-        @"src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql";
+    // Todo script de desarrollo que siembre una credencial entra acá. Si uno
+    // nuevo trae un hash y no se agrega, la prueba de conteo lo delata.
+    private static readonly string[] SeedRelativePaths =
+    {
+        @"src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql",
+        @"src\Distribuidora.Database.Dev\D003__datos_demo_clientes.sql"
+    };
 
-    // Passwords documentados en el encabezado del propio script.
+    // Passwords documentados en el encabezado de cada script.
     private const string SeedPepper = "mi_password_super_secreto";
 
     private static readonly Dictionary<string, string> SeedPasswords = new(StringComparer.Ordinal)
@@ -27,21 +32,21 @@ public sealed class DevelopmentSeedPasswordTests
         ["Administrador27"] = "PassAdministrador27",
         ["Vendedor27"] = "PassVendedor27",
         ["Repartidor27"] = "PassRepartidor27",
-        ["Cliente27"] = "PassCliente27"
+        ["Cliente27"] = "PassCliente27",
+        ["Preventista27"] = "PassPreventista27"
     };
 
     [Fact]
     public void EverySeededHashMatchesItsDocumentedPassword()
     {
-        var seedPath = FindSeedScript();
-        if (seedPath is null)
+        var entries = LeerCredenciales();
+        if (entries.Count == 0)
         {
             // El seed de desarrollo es opcional: puede retirarse antes de un
             // despliegue. Si no esta, no hay nada que verificar.
             return;
         }
 
-        var entries = ParseSeed(File.ReadAllText(seedPath));
         Assert.Equal(SeedPasswords.Count, entries.Count);
 
         var verifier = new PasswordHashVerifier(Options.Create(new PasswordHashingOptions
@@ -65,13 +70,7 @@ public sealed class DevelopmentSeedPasswordTests
     [Fact]
     public void SeededHashesRejectAnIncorrectPassword()
     {
-        var seedPath = FindSeedScript();
-        if (seedPath is null)
-        {
-            return;
-        }
-
-        var entries = ParseSeed(File.ReadAllText(seedPath));
+        var entries = LeerCredenciales();
         var verifier = new PasswordHashVerifier(Options.Create(new PasswordHashingOptions
         {
             Algorithm = "PBKDF2-HMAC-SHA256",
@@ -87,6 +86,15 @@ public sealed class DevelopmentSeedPasswordTests
         }
     }
 
+    private static IReadOnlyList<(string User, string Hash)> LeerCredenciales()
+    {
+        return SeedRelativePaths
+            .Select(FindSeedScript)
+            .Where(path => path is not null)
+            .SelectMany(path => ParseSeed(File.ReadAllText(path!)))
+            .ToArray();
+    }
+
     private static IReadOnlyList<(string User, string Hash)> ParseSeed(string content)
     {
         var pattern = new Regex(
@@ -98,12 +106,12 @@ public sealed class DevelopmentSeedPasswordTests
             .ToArray();
     }
 
-    private static string? FindSeedScript()
+    private static string? FindSeedScript(string relativePath)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            var candidate = Path.Combine(directory.FullName, SeedRelativePath);
+            var candidate = Path.Combine(directory.FullName, relativePath);
             if (File.Exists(candidate))
             {
                 return candidate;

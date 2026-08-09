@@ -28,6 +28,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database", "D
 		src\Distribuidora.Database\V012__create_compras.sql = src\Distribuidora.Database\V012__create_compras.sql
 		src\Distribuidora.Database\V013__create_precios.sql = src\Distribuidora.Database\V013__create_precios.sql
 		src\Distribuidora.Database\V014__create_administracion_usuarios.sql = src\Distribuidora.Database\V014__create_administracion_usuarios.sql
+		src\Distribuidora.Database\V015__create_rol_preventista.sql = src\Distribuidora.Database\V015__create_rol_preventista.sql
+		src\Distribuidora.Database\V016__create_clientes.sql = src\Distribuidora.Database\V016__create_clientes.sql
+		src\Distribuidora.Database\V017__create_accesos_cliente.sql = src\Distribuidora.Database\V017__create_accesos_cliente.sql
 		src\Distribuidora.Database\README.md = src\Distribuidora.Database\README.md
 	EndProjectSection
 EndProject
@@ -35,6 +38,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database.Dev"
 	ProjectSection(SolutionItems) = preProject
 		src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql = src\Distribuidora.Database.Dev\D001__seed_usuarios_desarrollo.sql
 		src\Distribuidora.Database.Dev\D002__datos_demo.sql = src\Distribuidora.Database.Dev\D002__datos_demo.sql
+		src\Distribuidora.Database.Dev\D003__datos_demo_clientes.sql = src\Distribuidora.Database.Dev\D003__datos_demo_clientes.sql
 		src\Distribuidora.Database.Dev\README.md = src\Distribuidora.Database.Dev\README.md
 	EndProjectSection
 EndProject

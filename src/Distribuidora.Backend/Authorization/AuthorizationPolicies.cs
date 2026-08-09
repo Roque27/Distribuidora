@@ -10,6 +10,7 @@ public static class AuthorizationPolicies
     public const string OperacionComercial = "OperacionComercial";
     public const string OperacionReparto = "OperacionReparto";
     public const string PortalCliente = "PortalCliente";
+    public const string PortalPreventista = "PortalPreventista";
 
     // Decisión D012. La política nombra la capacidad, no el rol: cuando exista
     // un rol de depósito o de compras se le asignan estas políticas sin tocar
@@ -23,6 +24,7 @@ public static class AuthorizationPolicies
     public const string ComprasExcepcion = "ComprasExcepcion";
     public const string PreciosAdministrar = "PreciosAdministrar";
     public const string UsuariosAdministrar = "UsuariosAdministrar";
+    public const string ClientesAdministrar = "ClientesAdministrar";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -48,6 +50,11 @@ public static class AuthorizationPolicies
             RoleCodes.Repartidor));
 
         options.AddPolicy(PortalCliente, policy => policy.RequireRole(RoleCodes.Cliente));
+
+        // El acceso de ADMINISTRADOR a los portales no se presume, igual que en
+        // US009: actuar como un preventista requeriria una funcion explicita de
+        // impersonacion.
+        options.AddPolicy(PortalPreventista, policy => policy.RequireRole(RoleCodes.Preventista));
 
         options.AddPolicy(CatalogoAdministrar, policy => policy.RequireRole(
             RoleCodes.Administrador,
@@ -98,6 +105,10 @@ public static class AuthorizationPolicies
         // ADMINISTRADOR— lo resuelve el servicio, porque depende del rol del
         // usuario objetivo y no solo del rol de quien llama.
         options.AddPolicy(UsuariosAdministrar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        options.AddPolicy(ClientesAdministrar, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion));
     }

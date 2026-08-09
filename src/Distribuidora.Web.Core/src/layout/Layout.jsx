@@ -12,6 +12,8 @@ const NAVEGACION = [
   { a: '/compras/proveedores', titulo: 'Proveedores' },
   { a: '/precios/listas', titulo: 'Listas de precios' },
   { a: '/precios/sucursales', titulo: 'Surtido por sucursal' },
+  { a: '/comercial/clientes', titulo: 'Clientes' },
+  { a: '/comercial/accesos', titulo: 'Acceso al portal', soloAdministracion: true },
   { a: '/organizacion', titulo: 'Organización' },
   { a: '/administracion/usuarios', titulo: 'Usuarios', soloAdministracion: true },
   { a: '/cuenta/password', titulo: 'Mi password' },

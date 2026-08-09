@@ -147,12 +147,21 @@ public sealed class UsuariosIntegracionTests : IAsyncLifetime
             return;
         }
 
-        // PREVENTISTA todavía no existe: lo incorpora US015 con su propia
-        // migración incremental.
+        // El caso original de la historia era PREVENTISTA, que no existía hasta
+        // que V015 lo incorporó. La regla que importa no era ese rol sino que un
+        // código sin fila en `roles` se rechace, así que la prueba usa uno que
+        // no va a existir nunca.
         var invalido = await servicio.CrearAsync(
-            Solicitud("SINROL") with { CodigoRol = "PREVENTISTA" }, Administrador());
+            Solicitud("SINROL") with { CodigoRol = "ROL_QUE_NO_EXISTE" }, Administrador());
 
         Assert.Equal(ErroresUsuarios.RolInvalido, invalido.Codigo);
+
+        // Y con el rol recién agregado sí se puede crear: la migración no dejó
+        // el rol inactivo por accidente.
+        var conPreventista = await servicio.CrearAsync(
+            Solicitud("PREV") with { CodigoRol = RoleCodes.Preventista }, Administrador());
+
+        Assert.True(conPreventista.EsExito, conPreventista.Mensaje);
     }
 
     // ------------------------------------------------------------ credencial

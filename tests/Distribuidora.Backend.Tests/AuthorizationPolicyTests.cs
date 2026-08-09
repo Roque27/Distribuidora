@@ -40,6 +40,10 @@ public sealed class AuthorizationPolicyTests
             {
                 RoleCodes.Cliente
             },
+            [AuthorizationPolicies.PortalPreventista] = new[]
+            {
+                RoleCodes.Preventista
+            },
             [AuthorizationPolicies.CatalogoAdministrar] = new[]
             {
                 RoleCodes.Administrador,
@@ -84,6 +88,11 @@ public sealed class AuthorizationPolicyTests
                 RoleCodes.Administracion
             },
             [AuthorizationPolicies.UsuariosAdministrar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
+            },
+            [AuthorizationPolicies.ClientesAdministrar] = new[]
             {
                 RoleCodes.Administrador,
                 RoleCodes.Administracion

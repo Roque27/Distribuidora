@@ -9,6 +9,12 @@ public static class RoleCodes
     public const string Repartidor = "REPARTIDOR";
     public const string Cliente = "CLIENTE";
 
+    /// <summary>
+    /// Representante externo que opera desde Web B2B para una cartera aprobada.
+    /// Lo incorpora V015; el vendedor de calle sigue siendo <see cref="Vendedor"/>.
+    /// </summary>
+    public const string Preventista = "PREVENTISTA";
+
     public static readonly IReadOnlyCollection<string> All = new[]
     {
         Administrador,
@@ -16,7 +22,8 @@ public static class RoleCodes
         Administracion,
         Vendedor,
         Repartidor,
-        Cliente
+        Cliente,
+        Preventista
     };
 
     public static bool IsKnown(string code)

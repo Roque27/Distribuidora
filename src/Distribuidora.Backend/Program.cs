@@ -52,6 +52,7 @@ builder.Services.AddDistribuidoraCatalogo();
 builder.Services.AddDistribuidoraInventario();
 builder.Services.AddDistribuidoraCompras();
 builder.Services.AddDistribuidoraPrecios();
+builder.Services.AddDistribuidoraClientes();
 
 var app = builder.Build();
 

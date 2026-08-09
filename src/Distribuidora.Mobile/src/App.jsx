@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { login, logout, logoutAll, restoreSession } from './authClient.js'
+import { cartera } from './carteraClient.js'
 import './App.css'
 
 function App() {
@@ -9,14 +10,32 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [clientes, setClientes] = useState(null)
+  const [errorCartera, setErrorCartera] = useState('')
+
+  const cargarCartera = useCallback(async (usuario) => {
+    setClientes(null)
+    setErrorCartera('')
+
+    if (!usuario) {
+      return
+    }
+
+    try {
+      setClientes(await cartera())
+    } catch (fallo) {
+      setErrorCartera(fallo.message)
+    }
+  }, [])
 
   useEffect(() => {
     let mounted = true
 
     restoreSession()
-      .then((restoredUser) => {
+      .then(async (restoredUser) => {
         if (mounted) {
           setUser(restoredUser)
+          await cargarCartera(restoredUser)
         }
       })
       .catch(() => {
@@ -33,7 +52,7 @@ function App() {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [cargarCartera])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -41,8 +60,10 @@ function App() {
     setError('')
 
     try {
-      setUser(await login(identifier, password))
+      const autenticado = await login(identifier, password)
+      setUser(autenticado)
       setPassword('')
+      await cargarCartera(autenticado)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -62,6 +83,7 @@ function App() {
       }
 
       setUser(null)
+      setClientes(null)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -88,16 +110,41 @@ function App() {
             <h2 id="workspace-title">{user.nombreUsuario}</h2>
             <p className="role">{user.codigoRol}</p>
           </div>
-          <dl className="user-details">
-            <div>
-              <dt>Usuario</dt>
-              <dd>{user.nombreUsuario}</dd>
-            </div>
-            <div>
-              <dt>Correo</dt>
-              <dd>{user.email}</dd>
-            </div>
-          </dl>
+          <p className="eyebrow">Tu cartera</p>
+
+          {errorCartera && <p className="form-error" role="alert">{errorCartera}</p>}
+
+          {clientes === null && !errorCartera && <p className="status">Cargando cartera.</p>}
+
+          {clientes?.length === 0 && (
+            <p className="status">
+              Todavía no tenés comercios asignados. Los asigna administración desde Web Core.
+            </p>
+          )}
+
+          {clientes?.length > 0 && (
+            <ul className="user-details">
+              {clientes.map((cliente) => (
+                <li key={cliente.idCliente}>
+                  <strong>{cliente.nombreComercial ?? cliente.razonSocial}</strong>
+                  <div className="role">{cliente.codigo}</div>
+                  <div className="role">
+                    {/*
+                      Sin sucursales no es "sin datos": es que el alcance del
+                      vendedor y las sucursales habilitadas al comercio no se
+                      cruzan en ninguna, y por eso no lo puede atender.
+                    */}
+                    {cliente.sucursales.length === 0
+                      ? 'Sin sucursales en común: no podés operar para este comercio.'
+                      : cliente.sucursales.map((sucursal) => sucursal.nombreSucursal).join(' · ')}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <p className="status">La carga de pedidos llega con la próxima entrega.</p>
+
           <div className="actions">
             <button type="button" onClick={() => endSession(false)} disabled={submitting}>
               Cerrar sesión

@@ -16,6 +16,9 @@ import RecepcionDirecta from './paginas/RecepcionDirecta.jsx'
 import ListasPrecios from './paginas/ListasPrecios.jsx'
 import ListaPrecios from './paginas/ListaPrecios.jsx'
 import SurtidoSucursal from './paginas/SurtidoSucursal.jsx'
+import Clientes from './paginas/Clientes.jsx'
+import Cliente from './paginas/Cliente.jsx'
+import SolicitudesAcceso from './paginas/SolicitudesAcceso.jsx'
 import Usuarios from './paginas/Usuarios.jsx'
 import CambiarPassword from './paginas/CambiarPassword.jsx'
 import Organizacion from './paginas/Organizacion.jsx'
@@ -183,6 +186,9 @@ function App() {
           <Route path="/precios/listas" element={<ListasPrecios />} />
           <Route path="/precios/listas/:idLista" element={<ListaPrecios />} />
           <Route path="/precios/sucursales" element={<SurtidoSucursal />} />
+          <Route path="/comercial/clientes" element={<Clientes />} />
+          <Route path="/comercial/clientes/:idCliente" element={<Cliente />} />
+          <Route path="/comercial/accesos" element={<SolicitudesAcceso />} />
           <Route path="/administracion/usuarios" element={<Usuarios />} />
           <Route path="/cuenta/password" element={<CambiarPassword />} />
           <Route path="/organizacion" element={<Organizacion />} />
