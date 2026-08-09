@@ -10,6 +10,8 @@ const NAVEGACION = [
   { a: '/compras/ordenes', titulo: 'Órdenes de compra' },
   { a: '/compras/recepciones/directa', titulo: 'Recepción directa' },
   { a: '/compras/proveedores', titulo: 'Proveedores' },
+  { a: '/precios/listas', titulo: 'Listas de precios' },
+  { a: '/precios/sucursales', titulo: 'Surtido por sucursal' },
   { a: '/organizacion', titulo: 'Organización' },
 ]
 

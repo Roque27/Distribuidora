@@ -13,6 +13,9 @@ import Proveedores from './paginas/Proveedores.jsx'
 import OrdenesCompra from './paginas/OrdenesCompra.jsx'
 import OrdenCompra from './paginas/OrdenCompra.jsx'
 import RecepcionDirecta from './paginas/RecepcionDirecta.jsx'
+import ListasPrecios from './paginas/ListasPrecios.jsx'
+import ListaPrecios from './paginas/ListaPrecios.jsx'
+import SurtidoSucursal from './paginas/SurtidoSucursal.jsx'
 import Organizacion from './paginas/Organizacion.jsx'
 import { SesionContexto } from './sesion.js'
 import './App.css'
@@ -148,6 +151,9 @@ function App() {
           <Route path="/compras/ordenes" element={<OrdenesCompra />} />
           <Route path="/compras/ordenes/:idOrden" element={<OrdenCompra />} />
           <Route path="/compras/recepciones/directa" element={<RecepcionDirecta />} />
+          <Route path="/precios/listas" element={<ListasPrecios />} />
+          <Route path="/precios/listas/:idLista" element={<ListaPrecios />} />
+          <Route path="/precios/sucursales" element={<SurtidoSucursal />} />
           <Route path="/organizacion" element={<Organizacion />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

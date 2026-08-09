@@ -231,6 +231,12 @@ La version de referencia es **PostgreSQL 17**. El desarrollo local usa
 
 - Nada de lo escrito depende de caracteristicas exclusivas de la 17; los
   scripts funcionan desde la 13 en adelante, que es el minimo de Npgsql 9.
+- US014 introduce la extension `btree_gist`, la primera del proyecto, para
+  prohibir vigencias solapadas con `EXCLUDE USING gist`. Existe desde mucho
+  antes de la 13, asi que el compromiso anterior se mantiene, pero **el usuario
+  del migrador necesita permiso para `CREATE EXTENSION`**. En el Docker local es
+  `postgres` y funciona; en un ambiente donde no sea superusuario hay que
+  instalarla aparte antes de correr la cadena.
 - El puerto 5433 evita el conflicto con una instalacion nativa en el 5432.
 - El migrador necesita `DOTNET_ENVIRONMENT=Development` para leer User Secrets.
   Es un CLI: sin esa variable arranca en `Production`, donde el proveedor de

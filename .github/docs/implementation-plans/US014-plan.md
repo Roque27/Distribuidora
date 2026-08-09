@@ -61,6 +61,8 @@ de resolución que decida qué precio se aplica.
 - **La lista se pasa como parámetro.** Hasta US015 no hay cliente al que
   asignársela. Existe una lista predeterminada y la resolución la usa cuando no
   se informa otra.
+- **La lista no tiene vigencia propia, solo `activo`.** El único eje temporal es
+  el del precio. El detalle está más abajo, en su propia sección.
 
 ## Modelo de datos
 
@@ -205,25 +207,140 @@ dos vigencias, y ningún precio anterior se pierde.
 
 ## Estado de implementación
 
-- [ ] `V013` escrito, registrado y aplicado contra PostgreSQL.
-- [ ] Listas de precios y sus importes globales con vigencia.
-- [ ] Override por sucursal y exclusión de surtido.
-- [ ] Resolución de precio y cotización, incluido el granel.
-- [ ] Actualización masiva con vista previa y auditoría.
-- [ ] Política nueva y matriz de autorización ampliada.
-- [ ] Endpoints y pantallas de Web Core.
-- [ ] Pruebas de vigencia, concurrencia y redondeo contra PostgreSQL.
+- [x] `V013` escrito, registrado y aplicado contra PostgreSQL 17.10, con la
+  extension `btree_gist`, las cinco tablas y las dos restricciones de
+  exclusion. Verificado con catorce casos contra el motor: solapamiento
+  rechazado en los dos niveles, vigencias contiguas `[a,b)` `[b,infinity)`
+  aceptadas, granel y presentacion del mismo producto conviviendo, presentacion
+  de otro producto rechazada por la clave foranea compuesta, importe cero
+  admitido y negativo rechazado, rango cerrado y rango sin limite superior
+  rechazados, y una sola lista predeterminada activa.
+- [x] Listas de precios y sus importes globales con vigencia. `ListaPreciosService`
+  y `PrecioService`, con reemplazo por cierre y apertura, historial completo y
+  tablero de faltantes.
+- [x] Override por sucursal y exclusión de surtido. Retirar el override cierra
+  su vigencia y la sucursal vuelve al global sin copiar nada.
+- [x] Resolución de precio y cotización, incluido el granel. `CotizacionService`,
+  una sola consulta al motor y la precedencia escrita: exclusión, después
+  override, después global.
+- [x] Actualización masiva con vista previa y auditoría. El importe nuevo lo
+  calcula `Importes` y no SQL, porque PostgreSQL redondea hacia arriba y D001
+  manda redondeo al par: la cuenta en el motor daría una vista previa que no
+  coincide con lo que se confirma.
+- [x] Política nueva y matriz de autorización ampliada. `PreciosAdministrar`
+  para cargar precios; cotizar queda bajo `OperacionComercial`, porque es parte
+  de vender.
+- [x] Endpoints: listas, precios, historial, faltantes, override, exclusiones,
+  actualización masiva y las dos cotizaciones.
+- [x] Pantallas de Web Core: listas, detalle de lista con importes, historial,
+  tablero de faltantes y actualización masiva, y surtido por sucursal con el
+  verificador de precio que muestra el origen del importe.
+- [x] Pruebas de vigencia, concurrencia y redondeo contra PostgreSQL: 19 casos
+  en `PreciosIntegracionTests`, incluida el alta concurrente de dos vigencias
+  solapadas.
+
+## Ajustes al plan durante la ejecución
+
+- **La garantía de presentación es un índice único, no una restricción.**
+  PostgreSQL acepta un índice único como destino de una clave foránea, y a
+  diferencia de `ALTER TABLE ... ADD CONSTRAINT` admite `IF NOT EXISTS`. Evita
+  un bloque `DO` que, además, habría roto la ejecución transaccional: el
+  migrador detecta control de transacción con una expresión regular que busca
+  `BEGIN` a principio de línea, y el `BEGIN` de un bloque `DO` la activa. El
+  script habría corrido fuera de transacción sin que nadie lo notara.
+- **La vigencia exige los dos extremos definidos.** `CHECK` sobre
+  `lower_inc`, `NOT upper_inc`, y ambos límites no nulos. Sin eso, un rango sin
+  límite superior y otro terminado en `'infinity'` conviven representando lo
+  mismo, y la consulta de resolución tendría que contemplar las dos formas.
+- **La función es `isempty`, no `empty`** como decía el modelo de datos.
+- **La cadena estaba trabada antes de empezar**, por un problema de fin de línea
+  ajeno a US014: ver `D015`. Se normalizó el cálculo del checksum en
+  `ScriptCatalog`, se agregó `.gitattributes` y se recreó la base de desarrollo.
+- **Una exclusión sin presentación excluye el producto entero.** Es el caso que
+  pide la historia —"una sucursal no comercializa este producto"— y no obliga a
+  enumerar presentación por presentación. Consecuencia asumida: **excluir
+  únicamente la modalidad granel no se puede expresar**, porque en las tablas de
+  precio la presentación nula ya significa granel. Una sucursal sin balanza que
+  igual venda los envases cerrados necesitaría una columna de alcance en
+  `exclusion_surtido_sucursal`, y eso es un `V014`.
+- **Una presentación se vende por unidades enteras.** El fraccionamiento es la
+  otra modalidad. La historia no lo dice con esas palabras, pero cotizar dos
+  packs y medio no significa nada.
+- **La resolución exige la modalidad habilitada, no solo el precio.** Una
+  presentación inactivada conserva su precio histórico y deja de cotizar, que es
+  el edge case explícito de la historia. Lo mismo con un producto que deja de
+  ser vendible.
+
+## La lista no tiene vigencia propia
+
+La historia pide que una lista informe "código único, nombre, vigencia y
+estado". La lista lleva `activo` y nada más: **el único eje temporal es el del
+precio**. Decidido el 2026-08-07, después de aplicar `V013`.
+
+- Una lista sin precios vigentes no cotiza nada. La vigencia de lista no agrega
+  ningún caso que las vigencias de precio no cubran ya.
+- Un segundo eje temporal habilita el caso "precio vigente dentro de una lista
+  que no lo está", que es exactamente la clase de ambigüedad que la historia
+  manda eliminar. Resolverlo obliga a elegir entre no cotizar o caer a la lista
+  predeterminada, y esta última deja a un cliente comprando a un precio que
+  nadie le asignó, sin que nada falle.
+- Una lista de campaña que arranque y venza sola es una función distinta.
+  Cuando se pida, necesita su propia historia y una regla explícita de respaldo,
+  no una columna agregada de apuro.
 
 ## Punto de retomada
 
-Sin empezar. Se arranca por el **paso 1 de la secuencia**: escribir `V013`.
+**US014 terminada.** Los siete pasos de la secuencia están hechos y verificados:
+271 pruebas en verde, `npm run lint` y `npm run build` limpios, y las
+operaciones recorridas contra la aplicación levantada con los datos de `D002`.
 
-El mecanismo de vigencias ya está probado contra el motor, así que `V013` puede
-escribirse directo con las restricciones de exclusión tal como figuran en el
-modelo de datos.
+Lo único que queda abierto es la limitación anotada arriba: excluir únicamente
+la modalidad granel no se puede expresar. Si aparece la necesidad, es un `V014`
+con una columna de alcance en `exclusion_surtido_sucursal`.
 
-Lo que conviene resolver primero dentro de ese paso, porque condiciona el resto
-del esquema: el índice único sobre `presentacion (id_presentacion, id_producto)`
-que habilita la clave foránea compuesta. Sin él, la garantía de que un precio no
-apunte a la presentación de otro producto queda en la aplicación, y ese es
-justamente el tipo de regla que US013 mostró que conviene tener en la base.
+Lo que sigue en el proyecto es **US015**, clientes. Ahí aparece a quién
+asignarle una lista, que es la pieza que US014 tuvo que dejar como parámetro.
+
+Endpoints disponibles:
+
+```text
+GET    /api/precios/listas
+POST   /api/precios/listas
+PUT    /api/precios/listas/{id}
+POST   /api/precios/listas/{id}/activacion
+DELETE /api/precios/listas/{id}/activacion
+POST   /api/precios/listas/{id}/predeterminada
+GET    /api/precios/listas/{id}/precios
+GET    /api/precios/listas/{id}/precios/historial
+POST   /api/precios/listas/{id}/precios
+POST   /api/precios/listas/precios/{idPrecio}/cierre
+GET    /api/precios/listas/{id}/faltantes
+POST   /api/precios/listas/{id}/actualizaciones/vista-previa
+POST   /api/precios/listas/{id}/actualizaciones
+GET    /api/precios/listas/{id}/actualizaciones
+GET    /api/precios/sucursales/{idSucursal}/precios
+POST   /api/precios/sucursales/{idSucursal}/precios
+POST   /api/precios/sucursales/{idSucursal}/precios/{idPrecioSucursal}/cierre
+GET    /api/precios/sucursales/{idSucursal}/exclusiones
+PUT    /api/precios/sucursales/{idSucursal}/exclusiones
+DELETE /api/precios/sucursales/{idSucursal}/exclusiones
+GET    /api/precios/cotizaciones
+GET    /api/precios/cotizaciones/subtotal
+```
+
+Ajustes que salieron de construir las pantallas:
+
+- **Terminar una vigencia es un `POST .../cierre`, no un `DELETE`.** Lleva
+  cuerpo —el instante de cierre— y no borra nada: el precio sigue existiendo con
+  su tramo terminado. Un `DELETE` con cuerpo además es de los que algún proxy
+  descarta en el camino.
+- **La búsqueda de importes devuelve los datos de catálogo.** La grilla mostraba
+  identificadores crudos y resolverlos desde la pantalla habría sido una
+  consulta por fila para escribir un nombre que la misma consulta ya tenía.
+  Mismo criterio en overrides y exclusiones.
+- **`OrigenPrecio` y `EstadoVigencia` viajan como texto.** Un `0` en el JSON no
+  le dice nada a quien lee la respuesta, y renumerar el enum cambiaría en
+  silencio lo que entiende el cliente.
+- **El verificador de precio vive en la pantalla de sucursal**, no en una
+  pantalla aparte: la pregunta "¿por qué acá sale este precio?" se hace mirando
+  el surtido de esa sucursal, y la respuesta es el chip de origen.

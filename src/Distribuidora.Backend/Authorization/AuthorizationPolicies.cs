@@ -21,6 +21,7 @@ public static class AuthorizationPolicies
     public const string InventarioAjustar = "InventarioAjustar";
     public const string ComprasOperar = "ComprasOperar";
     public const string ComprasExcepcion = "ComprasExcepcion";
+    public const string PreciosAdministrar = "PreciosAdministrar";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -81,6 +82,13 @@ public static class AuthorizationPolicies
         // para la recepcion directa y para el costo real divergente: quien carga
         // una recepcion normal no necesariamente puede saltear la orden.
         options.AddPolicy(ComprasExcepcion, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        // Administrar precios es cargar y actualizar importes. Cotizar no pide
+        // esta politica: la cotizacion la consulta quien vende, y por eso el
+        // endpoint de cotizacion queda bajo OperacionComercial.
+        options.AddPolicy(PreciosAdministrar, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion));
     }
