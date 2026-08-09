@@ -1,0 +1,5 @@
+# Los scripts SQL son direccionables por contenido: el migrador guarda el
+# SHA-256 de sus bytes en schema_versions y rechaza la cadena si difiere. Un
+# fin de linea distinto cambia el hash sin cambiar una sola sentencia, asi que
+# se fijan a LF en toda maquina, sin importar core.autocrlf.
+*.sql text eol=lf

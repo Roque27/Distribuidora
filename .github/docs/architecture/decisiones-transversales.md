@@ -236,6 +236,26 @@ La version de referencia es **PostgreSQL 17**. El desarrollo local usa
   Es un CLI: sin esa variable arranca en `Production`, donde el proveedor de
   User Secrets no se registra.
 
+## D015 - Checksum de scripts independiente del fin de linea
+
+`schema_versions` guarda el SHA-256 de cada script y el migrador rechaza la
+cadena si difiere. Calculado sobre los bytes crudos, ese hash depende de
+`core.autocrlf` y del editor: el mismo script sacado en una maquina con CRLF y
+en otra con LF daba dos hashes distintos y bloqueaba la cadena entera sin que
+hubiera cambiado una sola sentencia. Fue exactamente lo que paso al retomar
+US014, con la base de desarrollo trabada en V008.
+
+- El checksum se calcula sobre el contenido con CRLF llevado a LF. Un retorno
+  de carro suelto no se toca: si el script cambia, el hash cambia.
+- El script se ejecuta siempre con sus bytes originales. Solo el hash se
+  normaliza.
+- `.gitattributes` fija ademas `*.sql text eol=lf`, de modo que un clon nuevo
+  saca los scripts en LF en cualquier sistema. Es defensa en profundidad, no la
+  garantia: la garantia es la normalizacion del hash.
+- Un ambiente cuya base ya tenga checksums calculados sobre bytes CRLF necesita
+  recrearse o corregir el diario. No hay migracion automatica y no hace falta:
+  la cadena versionada reconstruye el esquema desde cero.
+
 ## D012 - Politicas de autorizacion
 
 Las cinco politicas de US009 se conservan. Las historias US011 a US020 agregan

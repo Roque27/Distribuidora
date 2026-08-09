@@ -44,7 +44,7 @@ public sealed class ScriptCatalogTests
     }
 
     [Fact]
-    public void DiscoverComputesChecksumFromExactBytesAndDetectsTransactionControl()
+    public void DiscoverComputesChecksumFromLineEndingNormalizedContentAndDetectsTransactionControl()
     {
         using var directory = TemporaryDirectory.Create();
         var content = "BEGIN;\r\nSELECT 1;\r\nCOMMIT;\r\n";
@@ -54,9 +54,47 @@ public sealed class ScriptCatalogTests
 
         Assert.Equal(
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(content))).ToLowerInvariant(),
+                System.Text.Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n", StringComparison.Ordinal))))
+                .ToLowerInvariant(),
             script.ChecksumSha256);
         Assert.True(script.ContainsTransactionControl);
+    }
+
+    // El checksum no puede depender de core.autocrlf: el mismo script sacado en
+    // una maquina con CRLF y en otra con LF tiene que dar el mismo hash, o la
+    // cadena versionada se bloquea sin que haya cambiado una sentencia.
+    [Fact]
+    public void DiscoverComputesTheSameChecksumForCrLfAndLf()
+    {
+        using var crlfDirectory = TemporaryDirectory.Create();
+        using var lfDirectory = TemporaryDirectory.Create();
+        File.WriteAllText(
+            Path.Combine(crlfDirectory.Path, "V001__same.sql"), "SELECT 1;\r\nSELECT 2;\r\n");
+        File.WriteAllText(
+            Path.Combine(lfDirectory.Path, "V001__same.sql"), "SELECT 1;\nSELECT 2;\n");
+
+        var crlfScript = Assert.Single(ScriptCatalog.Discover(crlfDirectory.Path));
+        var lfScript = Assert.Single(ScriptCatalog.Discover(lfDirectory.Path));
+
+        Assert.Equal(lfScript.ChecksumSha256, crlfScript.ChecksumSha256);
+    }
+
+    // Un retorno de carro suelto no es un fin de linea de Windows y no se toca:
+    // si un script cambia, el checksum tiene que cambiar.
+    [Fact]
+    public void DiscoverKeepsLoneCarriageReturnsInTheChecksum()
+    {
+        using var withCarriageReturn = TemporaryDirectory.Create();
+        using var withoutCarriageReturn = TemporaryDirectory.Create();
+        File.WriteAllText(
+            Path.Combine(withCarriageReturn.Path, "V001__same.sql"), "SELECT 1;\rSELECT 2;");
+        File.WriteAllText(
+            Path.Combine(withoutCarriageReturn.Path, "V001__same.sql"), "SELECT 1;SELECT 2;");
+
+        var conCarriageReturn = Assert.Single(ScriptCatalog.Discover(withCarriageReturn.Path));
+        var sinCarriageReturn = Assert.Single(ScriptCatalog.Discover(withoutCarriageReturn.Path));
+
+        Assert.NotEqual(sinCarriageReturn.ChecksumSha256, conCarriageReturn.ChecksumSha256);
     }
 
     private sealed class TemporaryDirectory : IDisposable

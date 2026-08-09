@@ -60,7 +60,7 @@ public static partial class ScriptCatalog
                 match.Groups["description"].Value,
                 Path.GetFullPath(file),
                 content,
-                Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant(),
+                Convert.ToHexString(SHA256.HashData(NormalizeLineEndings(content))).ToLowerInvariant(),
                 TransactionControlPattern().IsMatch(System.Text.Encoding.UTF8.GetString(content))));
         }
 
@@ -78,6 +78,31 @@ public static partial class ScriptCatalog
             .OrderBy(script => script.Version)
             .ThenBy(script => script.FileName, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    // El checksum se calcula sobre el contenido con los fines de linea llevados
+    // a LF. Los bytes crudos dependen de core.autocrlf y del editor, asi que un
+    // mismo script daba dos hashes distintos segun la maquina y bloqueaba la
+    // cadena entera sin que hubiera cambiado una sola sentencia. El script se
+    // ejecuta siempre con sus bytes originales; solo el hash se normaliza.
+    private static byte[] NormalizeLineEndings(ReadOnlySpan<byte> content)
+    {
+        var normalized = new byte[content.Length];
+        var length = 0;
+        for (var index = 0; index < content.Length; index++)
+        {
+            var isCarriageReturnOfCrLf = content[index] == (byte)'\r'
+                && index + 1 < content.Length
+                && content[index + 1] == (byte)'\n';
+            if (isCarriageReturnOfCrLf)
+            {
+                continue;
+            }
+
+            normalized[length++] = content[index];
+        }
+
+        return length == content.Length ? normalized : normalized[..length];
     }
 
     [GeneratedRegex(@"^V(?<version>[0-9]+)__(?<description>[a-z0-9_]+)\.sql$", RegexOptions.CultureInvariant)]
