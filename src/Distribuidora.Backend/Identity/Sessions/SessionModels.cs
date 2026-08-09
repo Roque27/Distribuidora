@@ -6,7 +6,14 @@ public sealed record SessionUser(
     string Email,
     string CodigoRol,
     bool UsuarioActivo,
-    bool RolActivo);
+    bool RolActivo,
+
+    /// <summary>
+    /// Se relee de la base en cada renovación. Un token emitido antes de un
+    /// reseteo administrativo no puede saber que la credencial quedó pendiente;
+    /// la renovación es donde eso se corrige, igual que con el cambio de rol.
+    /// </summary>
+    bool CredencialPendiente = false);
 
 public sealed record UserSession(
     Guid IdSesion,
@@ -57,6 +64,20 @@ public interface IUserSessionRepository
 
     Task RevokeAllForUserAsync(
         int idUsuario,
+        DateTimeOffset now,
+        string reason,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Revoca todas las sesiones del usuario salvo la identificada por el
+    /// refresh token informado. Es lo que necesita el cambio de password propio:
+    /// echa a los demás dispositivos sin echar a quien está haciendo el cambio.
+    /// La excepción se expresa por hash de token y no por identificador de
+    /// sesión porque es lo único que el request trae.
+    /// </summary>
+    Task RevokeAllForUserExceptAsync(
+        int idUsuario,
+        byte[] refreshTokenHashConservado,
         DateTimeOffset now,
         string reason,
         CancellationToken cancellationToken = default);

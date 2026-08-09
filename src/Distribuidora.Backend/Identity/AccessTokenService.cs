@@ -23,6 +23,12 @@ public sealed record AccessTokenResult(string Token, int ExpiresIn);
 
 public sealed class AccessTokenService
 {
+    /// <summary>
+    /// Claim que marca una credencial temporal sin cambiar. La puerta de US020
+    /// lo lee para rechazar todo lo que no sea el cambio de password.
+    /// </summary>
+    public const string CredencialPendiente = "pwd_pendiente";
+
     private readonly JwtOptions options;
     private readonly ISystemClock clock;
     private readonly SigningCredentials signingCredentials;
@@ -44,25 +50,35 @@ public sealed class AccessTokenService
             user.Email,
             user.CodigoRol,
             user.UsuarioActivo,
-            user.RolActivo));
+            user.RolActivo,
+            user.CredencialPendiente));
     }
 
     public AccessTokenResult Create(SessionUser user)
     {
         var now = clock.UtcNow;
         var expires = now.AddMinutes(options.AccessTokenMinutes);
-        var claims = new[]
+        var claims = new List<Claim>
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.IdUsuario.ToString(CultureInfo.InvariantCulture)),
-            new Claim("name", user.NombreUsuario),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email),
-            new Claim("role", user.CodigoRol),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
-            new Claim(
+            new(JwtRegisteredClaimNames.Sub, user.IdUsuario.ToString(CultureInfo.InvariantCulture)),
+            new("name", user.NombreUsuario),
+            new(JwtRegisteredClaimNames.Email, user.Email),
+            new("role", user.CodigoRol),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(
                 JwtRegisteredClaimNames.Iat,
                 now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
                 ClaimValueTypes.Integer64)
         };
+
+        // El claim solo aparece cuando hay algo pendiente. Un claim que dice
+        // "false" obliga a distinguir ausente de negativo, y un token viejo sin
+        // el claim se leería como pendiente o como no pendiente según quién lo
+        // interprete.
+        if (user.CredencialPendiente)
+        {
+            claims.Add(new Claim(CredencialPendiente, "1"));
+        }
         var token = new JwtSecurityToken(
             issuer: options.Issuer,
             audience: options.Audience,

@@ -13,6 +13,8 @@ const NAVEGACION = [
   { a: '/precios/listas', titulo: 'Listas de precios' },
   { a: '/precios/sucursales', titulo: 'Surtido por sucursal' },
   { a: '/organizacion', titulo: 'Organización' },
+  { a: '/administracion/usuarios', titulo: 'Usuarios', soloAdministracion: true },
+  { a: '/cuenta/password', titulo: 'Mi password' },
 ]
 
 export default function Layout({ onCerrarSesion, ocupado }) {
@@ -42,7 +44,7 @@ export default function Layout({ onCerrarSesion, ocupado }) {
 
       <div className="app-cuerpo">
         <nav className="app-nav" aria-label="Secciones">
-          {NAVEGACION.map((entrada) => (
+          {NAVEGACION.filter((entrada) => !entrada.soloAdministracion || puedeAdministrar).map((entrada) => (
             <NavLink
               key={entrada.a}
               to={entrada.a}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import { login, logout, logoutAll, restoreSession } from './authClient.js'
+import { credencialPendiente, login, logout, logoutAll, restoreSession } from './authClient.js'
 import Layout from './layout/Layout.jsx'
 import Panel from './paginas/Panel.jsx'
 import Categorias from './paginas/Categorias.jsx'
@@ -16,6 +16,8 @@ import RecepcionDirecta from './paginas/RecepcionDirecta.jsx'
 import ListasPrecios from './paginas/ListasPrecios.jsx'
 import ListaPrecios from './paginas/ListaPrecios.jsx'
 import SurtidoSucursal from './paginas/SurtidoSucursal.jsx'
+import Usuarios from './paginas/Usuarios.jsx'
+import CambiarPassword from './paginas/CambiarPassword.jsx'
 import Organizacion from './paginas/Organizacion.jsx'
 import { SesionContexto } from './sesion.js'
 import './App.css'
@@ -30,6 +32,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [pendiente, setPendiente] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -38,6 +41,7 @@ function App() {
       .then((restoredUser) => {
         if (mounted) {
           setUser(restoredUser)
+          setPendiente(Boolean(restoredUser) && credencialPendiente())
         }
       })
       .catch(() => {
@@ -71,6 +75,7 @@ function App() {
 
     try {
       setUser(await login(identifier, password))
+      setPendiente(credencialPendiente())
       setPassword('')
     } catch (requestError) {
       setError(requestError.message)
@@ -91,11 +96,22 @@ function App() {
       }
 
       setUser(null)
+      setPendiente(false)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
       setSubmitting(false)
     }
+  }
+
+  /**
+   * Después del cambio obligatorio hay que renovar: el token vigente todavía
+   * lleva el claim que marca la credencial como pendiente, y sin renovarlo el
+   * backend seguiría rechazando todo.
+   */
+  async function completarCambioObligatorio() {
+    setUser(await restoreSession())
+    setPendiente(credencialPendiente())
   }
 
   if (loading) {
@@ -136,6 +152,19 @@ function App() {
     )
   }
 
+  // Con una credencial temporal sin cambiar, el backend rechaza todo endpoint
+  // que no sea el cambio de password o el cierre de sesión. Mostrar el resto de
+  // la aplicación produciría una pantalla llena de errores sin explicación.
+  if (pendiente) {
+    return (
+      <CambiarPassword
+        obligatorio
+        onCambiado={completarCambioObligatorio}
+        onCerrarSesion={endSession}
+      />
+    )
+  }
+
   return (
     <SesionContexto.Provider value={sesion}>
       <Routes>
@@ -154,6 +183,8 @@ function App() {
           <Route path="/precios/listas" element={<ListasPrecios />} />
           <Route path="/precios/listas/:idLista" element={<ListaPrecios />} />
           <Route path="/precios/sucursales" element={<SurtidoSucursal />} />
+          <Route path="/administracion/usuarios" element={<Usuarios />} />
+          <Route path="/cuenta/password" element={<CambiarPassword />} />
           <Route path="/organizacion" element={<Organizacion />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

@@ -24,7 +24,9 @@ public sealed class NpgsqlUserAuthenticationRepository : IUserAuthenticationRepo
                    u.password_hash,
                    u.activo,
                    r.codigo,
-                   r.activo
+                   r.activo,
+                   u.password_temporal,
+                   u.password_expira
             FROM usuarios u
             INNER JOIN roles r ON r.id_rol = u.id_rol
             WHERE LOWER(u.email) = LOWER(@identifier)
@@ -43,9 +45,11 @@ public sealed class NpgsqlUserAuthenticationRepository : IUserAuthenticationRepo
             reader.GetInt32(0),
             reader.GetString(1),
             reader.GetString(2),
-            reader.GetString(3),
+            reader.IsDBNull(3) ? null : reader.GetString(3),
             reader.GetBoolean(4),
             reader.GetString(5),
-            reader.GetBoolean(6));
+            reader.GetBoolean(6),
+            reader.GetBoolean(7),
+            reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8));
     }
 }

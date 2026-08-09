@@ -32,6 +32,17 @@ public interface IAdministracionRepository
 
     Task<IReadOnlyList<int>> ListarSucursalesDeUsuarioAsync(int idUsuario, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Quita una sucursal del alcance de un usuario. Si la que se quita era la
+    /// predeterminada y le quedan otras, una de ellas toma el lugar: un usuario
+    /// con sucursales y sin predeterminada obliga a que cada pantalla invente
+    /// cuál elegir.
+    /// </summary>
+    Task<bool> QuitarSucursalAsync(
+        int idUsuario,
+        int idSucursal,
+        CancellationToken cancellationToken = default);
+
     Task AsignarSucursalAsync(
         int idUsuario,
         int idSucursal,
@@ -276,6 +287,55 @@ public sealed class NpgsqlAdministracionRepository : IAdministracionRepository
         }
 
         return sucursales;
+    }
+
+    public async Task<bool> QuitarSucursalAsync(
+        int idUsuario,
+        int idSucursal,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await using (var baja = connection.CreateCommand())
+        {
+            baja.Transaction = transaction;
+            baja.CommandText = """
+                DELETE FROM usuario_sucursal
+                WHERE id_usuario = @idUsuario AND id_sucursal = @idSucursal;
+                """;
+            baja.Parameters.AddWithValue("idUsuario", idUsuario);
+            baja.Parameters.AddWithValue("idSucursal", idSucursal);
+
+            if (await baja.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        }
+
+        // Si la que se fue era la predeterminada, otra toma el lugar. El índice
+        // único parcial admite una sola, así que asignarla cuando no queda
+        // ninguna no puede chocar.
+        await using (var relevo = connection.CreateCommand())
+        {
+            relevo.Transaction = transaction;
+            relevo.CommandText = """
+                UPDATE usuario_sucursal
+                SET es_predeterminada = TRUE
+                WHERE id_usuario = @idUsuario
+                  AND NOT EXISTS (
+                      SELECT 1 FROM usuario_sucursal
+                      WHERE id_usuario = @idUsuario AND es_predeterminada)
+                  AND id_sucursal = (
+                      SELECT MIN(id_sucursal) FROM usuario_sucursal WHERE id_usuario = @idUsuario);
+                """;
+            relevo.Parameters.AddWithValue("idUsuario", idUsuario);
+            await relevo.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     public async Task AsignarSucursalAsync(

@@ -104,7 +104,8 @@ public sealed class IdentidadPostgresTests : IAsyncLifetime
 
         return new AuthenticationService(
             new NpgsqlUserAuthenticationRepository(dataSource!),
-            verificador);
+            verificador,
+            new SystemClock());
     }
 
     /// <summary>

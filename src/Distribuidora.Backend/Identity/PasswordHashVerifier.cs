@@ -11,6 +11,7 @@ public sealed class PasswordHashVerifier
     private const int MinimumIterations = 1_000;
     private const int MaximumIterations = 1_000_000;
     private const int SaltLength = 16;
+    private const int HashLength = 32;
     private readonly PasswordHashingOptions options;
     private readonly string dummyHash;
 
@@ -70,6 +71,52 @@ public sealed class PasswordHashVerifier
         return Verify(password, dummyHash);
     }
 
+    /// <summary>
+    /// Produce el hash persistido de un password, con un salt aleatorio propio.
+    ///
+    /// Vive acá y no en una clase aparte porque esta es la que conoce el formato
+    /// persistido. Dos clases con las mismas constantes son dos versiones del
+    /// formato que van a divergir, y la que divergiría en silencio es la que
+    /// escribe: recién se nota cuando alguien no puede iniciar sesión.
+    /// </summary>
+    public string Hash(string password)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(password);
+
+        // La misma condición que rechaza Verify. Sin esto, un algoritmo mal
+        // configurado produciría hashes que después nadie puede verificar, y el
+        // síntoma aparecería recién en el próximo inicio de sesión.
+        if (!string.Equals(options.Algorithm, "PBKDF2-HMAC-SHA256", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Authentication:PasswordHashing:Algorithm no es PBKDF2-HMAC-SHA256.");
+        }
+
+        var salt = RandomNumberGenerator.GetBytes(SaltLength);
+        var passwordBytes = Encoding.UTF8.GetBytes(password + (options.Pepper ?? string.Empty));
+        var derivedHash = Rfc2898DeriveBytes.Pbkdf2(
+            passwordBytes,
+            salt,
+            options.Iterations,
+            HashAlgorithmName.SHA256,
+            HashLength);
+
+        try
+        {
+            return string.Join(
+                '$',
+                PersistedAlgorithm,
+                options.Iterations,
+                Convert.ToBase64String(salt),
+                Convert.ToBase64String(derivedHash));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passwordBytes);
+            CryptographicOperations.ZeroMemory(derivedHash);
+        }
+    }
+
     private static bool TryDecode(string value, out byte[] bytes)
     {
         try
@@ -91,6 +138,6 @@ public sealed class PasswordHashVerifier
             PersistedAlgorithm,
             iterations,
             Convert.ToBase64String(new byte[SaltLength]),
-            Convert.ToBase64String(new byte[32]));
+            Convert.ToBase64String(new byte[HashLength]));
     }
 }

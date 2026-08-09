@@ -186,6 +186,30 @@ public sealed class NpgsqlUserSessionRepository : IUserSessionRepository
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    public async Task RevokeAllForUserExceptAsync(
+        int idUsuario,
+        byte[] refreshTokenHashConservado,
+        DateTimeOffset now,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE sesiones_usuario
+            SET fecha_revocacion = @fecha_revocacion,
+                motivo_revocacion = @motivo_revocacion
+            WHERE id_usuario = @id_usuario
+              AND fecha_revocacion IS NULL
+              AND refresh_token_hash <> @refresh_token_hash;
+            """;
+        Add(command, "fecha_revocacion", NpgsqlDbType.TimestampTz, now);
+        Add(command, "motivo_revocacion", NpgsqlDbType.Varchar, reason);
+        Add(command, "id_usuario", NpgsqlDbType.Integer, idUsuario);
+        Add(command, "refresh_token_hash", NpgsqlDbType.Bytea, refreshTokenHashConservado);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task<int> DeleteExpiredAsync(
         DateTimeOffset retentionCutoff,
         CancellationToken cancellationToken = default)
@@ -252,7 +276,8 @@ public sealed class NpgsqlUserSessionRepository : IUserSessionRepository
                    u.email,
                    u.activo,
                    r.codigo,
-                   r.activo
+                   r.activo,
+                   u.password_temporal
             FROM sesiones_usuario s
             INNER JOIN usuarios u ON u.id_usuario = s.id_usuario
             INNER JOIN roles r ON r.id_rol = u.id_rol
@@ -284,7 +309,8 @@ public sealed class NpgsqlUserSessionRepository : IUserSessionRepository
                 reader.GetString(11),
                 reader.GetString(13),
                 reader.GetBoolean(12),
-                reader.GetBoolean(14)));
+                reader.GetBoolean(14),
+                reader.GetBoolean(15)));
     }
 
     private static async Task InsertReplacementAsync(

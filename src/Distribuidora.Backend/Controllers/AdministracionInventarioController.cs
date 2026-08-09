@@ -202,6 +202,35 @@ public sealed class AdministracionInventarioController : ControllerBase
         return Ok(await repositorio.ListarMotivosAsync(cancellationToken));
     }
 
+    /// <summary>
+    /// Sucursales en las que puede operar un usuario interno. US012 dejó la
+    /// asignación sin forma de consultarla ni de revertirla; US020 la completa
+    /// porque su pantalla de usuarios es la que la administra.
+    /// </summary>
+    [Authorize(Policy = AuthorizationPolicies.AdministracionInterna)]
+    [HttpGet("alcance")]
+    public async Task<ActionResult<IReadOnlyList<int>>> Alcance(
+        [FromQuery] int idUsuario,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await repositorio.ListarSucursalesDeUsuarioAsync(idUsuario, cancellationToken));
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdministracionInterna)]
+    [HttpDelete("alcance")]
+    public async Task<IActionResult> QuitarAlcance(
+        [FromQuery] int idUsuario,
+        [FromQuery] int idSucursal,
+        CancellationToken cancellationToken)
+    {
+        return await repositorio.QuitarSucursalAsync(idUsuario, idSucursal, cancellationToken)
+            ? NoContent()
+            : Problema(
+                ErroresInventario.NoEncontrado,
+                "El usuario no tenía esa sucursal asignada.",
+                StatusCodes.Status404NotFound);
+    }
+
     [Authorize(Policy = AuthorizationPolicies.AdministracionInterna)]
     [HttpPost("alcance")]
     public async Task<IActionResult> AsignarAlcance(AlcanceRequest request, CancellationToken cancellationToken)

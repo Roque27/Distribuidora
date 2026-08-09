@@ -67,7 +67,8 @@ public sealed class SessionControllerTests
         };
         var authenticationService = new AuthenticationService(
             new CapturingUserAuthenticationRepository(user),
-            new PasswordHashVerifier(Options.Create(configuration)));
+            new PasswordHashVerifier(Options.Create(configuration)),
+            new SystemClock());
         var accessTokenService = new AccessTokenService(
             Options.Create(new JwtOptions
             {
@@ -163,6 +164,16 @@ public sealed class SessionControllerTests
 
         public Task RevokeAllForUserAsync(
             int idUsuario,
+            DateTimeOffset now,
+            string reason,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task RevokeAllForUserExceptAsync(
+            int idUsuario,
+            byte[] refreshTokenHashConservado,
             DateTimeOffset now,
             string reason,
             CancellationToken cancellationToken = default)

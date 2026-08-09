@@ -90,7 +90,8 @@ public sealed class IdentityTokenAndAuthenticationTests
             true));
         var service = new AuthenticationService(
             repository,
-            new PasswordHashVerifier(Options.Create(CreateHashingOptions("pepper"))));
+            new PasswordHashVerifier(Options.Create(CreateHashingOptions("pepper"))),
+            new SystemClock());
 
         var result = await service.AuthenticateAsync("USER", "Passw0rd!");
 

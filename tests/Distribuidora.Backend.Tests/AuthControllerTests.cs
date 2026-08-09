@@ -86,7 +86,8 @@ public sealed class AuthControllerTests
         });
         var authenticationService = new AuthenticationService(
             new EmptyUserRepository(),
-            new PasswordHashVerifier(hashingOptions));
+            new PasswordHashVerifier(hashingOptions),
+            new SystemClock());
         var tokenOptions = Options.Create(new JwtOptions
         {
             Issuer = "test-issuer",
@@ -171,6 +172,16 @@ public sealed class AuthControllerTests
 
         public Task RevokeAllForUserAsync(
             int idUsuario,
+            DateTimeOffset now,
+            string reason,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task RevokeAllForUserExceptAsync(
+            int idUsuario,
+            byte[] refreshTokenHashConservado,
             DateTimeOffset now,
             string reason,
             CancellationToken cancellationToken = default)

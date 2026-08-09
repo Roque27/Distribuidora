@@ -135,6 +135,44 @@ public sealed class SessionService
             cancellationToken);
     }
 
+    /// <summary>
+    /// Invalida las credenciales de un usuario desde afuera: reseteo
+    /// administrativo, inactivación o cambio de rol. El motivo queda en la
+    /// sesión para que la auditoría distinga esto de un cierre de sesión.
+    /// </summary>
+    public Task RevokeAllForUserAsync(
+        int idUsuario,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        return repository.RevokeAllForUserAsync(idUsuario, clock.UtcNow, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Echa a los demás dispositivos y deja viva la sesión que originó el
+    /// cambio. Si el request no trae refresh token no hay nada que conservar y
+    /// se revoca todo: es más seguro cortar de más que dejar viva una sesión que
+    /// no se pudo identificar.
+    /// </summary>
+    public Task RevokeAllForUserExceptCurrentAsync(
+        int idUsuario,
+        string? refreshTokenActual,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshTokenActual))
+        {
+            return repository.RevokeAllForUserAsync(idUsuario, clock.UtcNow, reason, cancellationToken);
+        }
+
+        return repository.RevokeAllForUserExceptAsync(
+            idUsuario,
+            tokenHasher.Hash(refreshTokenActual),
+            clock.UtcNow,
+            reason,
+            cancellationToken);
+    }
+
     public Task<int> DeleteExpiredAsync(CancellationToken cancellationToken = default)
     {
         return repository.DeleteExpiredAsync(

@@ -82,6 +82,11 @@ public sealed class AuthorizationPolicyTests
             {
                 RoleCodes.Administrador,
                 RoleCodes.Administracion
+            },
+            [AuthorizationPolicies.UsuariosAdministrar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
             }
         };
 

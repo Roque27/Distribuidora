@@ -27,6 +27,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database", "D
 		src\Distribuidora.Database\V011__seed_motivos_ajuste.sql = src\Distribuidora.Database\V011__seed_motivos_ajuste.sql
 		src\Distribuidora.Database\V012__create_compras.sql = src\Distribuidora.Database\V012__create_compras.sql
 		src\Distribuidora.Database\V013__create_precios.sql = src\Distribuidora.Database\V013__create_precios.sql
+		src\Distribuidora.Database\V014__create_administracion_usuarios.sql = src\Distribuidora.Database\V014__create_administracion_usuarios.sql
 		src\Distribuidora.Database\README.md = src\Distribuidora.Database\README.md
 	EndProjectSection
 EndProject

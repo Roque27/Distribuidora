@@ -84,6 +84,30 @@ export async function authenticatedRequest(path, options = {}) {
   return response
 }
 
+/**
+ * Lee del token si el usuario tiene una credencial temporal sin cambiar.
+ *
+ * Se decide con el claim y no preguntando al servidor porque el dato ya viajó
+ * firmado en el token: una consulta más solo agregaría una espera. Quien decide
+ * de verdad sigue siendo el backend, que rechaza todo endpoint no eximido; acá
+ * solo se elige qué pantalla mostrar.
+ */
+export function credencialPendiente() {
+  if (!accessToken) {
+    return false
+  }
+
+  try {
+    const [, cuerpo] = accessToken.split('.')
+    const normalizado = cuerpo.replace(/-/g, '+').replace(/_/g, '/')
+    return Boolean(JSON.parse(atob(normalizado)).pwd_pendiente)
+  } catch {
+    // Un token que no se puede leer no es motivo para dejar pasar: el servidor
+    // va a rechazar igual y el usuario vería errores sin explicación.
+    return true
+  }
+}
+
 export async function logout() {
   try {
     await send('/api/auth/logout', { method: 'POST' })

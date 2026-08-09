@@ -22,6 +22,7 @@ public static class AuthorizationPolicies
     public const string ComprasOperar = "ComprasOperar";
     public const string ComprasExcepcion = "ComprasExcepcion";
     public const string PreciosAdministrar = "PreciosAdministrar";
+    public const string UsuariosAdministrar = "UsuariosAdministrar";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -89,6 +90,14 @@ public static class AuthorizationPolicies
         // esta politica: la cotizacion la consulta quien vende, y por eso el
         // endpoint de cotizacion queda bajo OperacionComercial.
         options.AddPolicy(PreciosAdministrar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
+
+        // La politica abre el padron de usuarios a ADMINISTRACION. Lo que esa
+        // politica no distingue —quien puede tocar la cuenta de un
+        // ADMINISTRADOR— lo resuelve el servicio, porque depende del rol del
+        // usuario objetivo y no solo del rol de quien llama.
+        options.AddPolicy(UsuariosAdministrar, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion));
     }

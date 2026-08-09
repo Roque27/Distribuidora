@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.OpenApi.Models;
+using Distribuidora.Backend.Authorization;
 using Distribuidora.Backend.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -65,6 +66,11 @@ app.UseHttpsRedirection();
 app.UseCors(CorsPolicyNames.ClientApplications);
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Después de la autorización: primero se resuelve si el usuario puede estar acá,
+// y recién entonces si su credencial se lo permite. Al revés, un anónimo pidiendo
+// un endpoint protegido recibiría el aviso de cambio de password en lugar de 401.
+app.UseMiddleware<CredencialPendienteMiddleware>();
 
 app.MapControllers();
 app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions

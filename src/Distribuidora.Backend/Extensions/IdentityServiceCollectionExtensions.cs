@@ -1,6 +1,7 @@
 using System.Text;
 using Distribuidora.Backend.Configuration;
 using Distribuidora.Backend.Identity;
+using Distribuidora.Backend.Identity.Administracion;
 using Distribuidora.Backend.Identity.Sessions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +46,8 @@ public static class IdentityServiceCollectionExtensions
         services.AddSingleton<SessionService>();
         services.AddSingleton<SessionCookieService>();
         services.AddSingleton<SessionOriginValidator>();
+        services.AddSingleton<IUsuarioAdministracionRepository, NpgsqlUsuarioAdministracionRepository>();
+        services.AddSingleton<UsuarioAdministracionService>();
         services.AddHostedService<SessionCleanupBackgroundService>();
 
         var jwtSection = configuration.GetSection(JwtOptions.SectionName);

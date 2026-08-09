@@ -353,6 +353,31 @@ public sealed class SessionServiceTests
             return Task.CompletedTask;
         }
 
+        public Task RevokeAllForUserExceptAsync(
+            int idUsuario,
+            byte[] refreshTokenHashConservado,
+            DateTimeOffset now,
+            string reason,
+            CancellationToken cancellationToken = default)
+        {
+            var conservado = Convert.ToHexString(refreshTokenHashConservado);
+            foreach (var entry in sessions.ToArray())
+            {
+                if (entry.Value.IdUsuario == idUsuario
+                    && entry.Value.FechaRevocacion is null
+                    && !string.Equals(entry.Key, conservado, StringComparison.Ordinal))
+                {
+                    sessions[entry.Key] = entry.Value with
+                    {
+                        FechaRevocacion = now,
+                        MotivoRevocacion = reason
+                    };
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
         public Task RevokeAllForUserAsync(
             int idUsuario,
             DateTimeOffset now,

@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using Distribuidora.Backend.Authorization;
 using Distribuidora.Backend.Identity;
 using Distribuidora.Backend.Identity.Sessions;
 using Microsoft.AspNetCore.Authorization;
@@ -7,8 +8,13 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Distribuidora.Backend.Controllers;
 
+// Exento de la puerta de credencial pendiente. Renovar, cerrar sesión y saber
+// quién sos son las tres cosas que un frontend necesita justamente para
+// mostrarle a alguien la pantalla de cambio obligatorio. Iniciar sesión ya es
+// anónimo, así que la puerta nunca lo ve.
 [ApiController]
 [Route("api/auth")]
+[PermiteCredencialPendiente]
 public sealed class AuthController : ControllerBase
 {
     private readonly AuthenticationService authenticationService;
