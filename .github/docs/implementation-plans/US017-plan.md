@@ -131,20 +131,21 @@ Lo que hoy está mal y esta historia tiene que corregir:
   V018 nombraba solo a `CANCELADO`.
 - Agrega `id_deposito_preparacion` y las fechas y usuarios de cada transición.
 
-`V022__create_propuestas.sql`
+`V022__create_preparacion.sql`
+
+- `preparacion_renglon`: qué se separó realmente. Presentación pedida y
+  composición entregada lado a lado, para que el futuro comprobante pueda
+  explicar que un pack se cumplió con unidades sueltas.
+- Sin única por renglón: servir un renglón desde dos formas físicas distintas es
+  una extensión natural que no debería exigir migrar la tabla.
+
+`V023__create_propuestas.sql`
 
 - `propuesta`: `id_propuesta`, `id_pedido`, `version`, `estado` (`VIGENTE`,
   `ACEPTADA`, `RECHAZADA`, `VENCIDA`), `vence_en`, motivo, usuario y fechas.
   Única parcial de una sola propuesta vigente por pedido.
 - `propuesta_renglon`: cantidad solicitada original, cantidad propuesta, precio
   unitario congelado y motivo de la reducción.
-
-`V023__create_preparacion.sql`
-
-- `preparacion_renglon`: qué se separó realmente. Presentación pedida y
-  composición entregada lado a lado, para que el futuro comprobante pueda
-  explicar que un pack se cumplió con unidades sueltas.
-- `despacho`: cabecera que vincula el pedido con los movimientos de US012.
 
 Hangfire administra su propio esquema y queda fuera del migrador, según D010.
 
@@ -176,14 +177,14 @@ Primera entrega -- que el stock no se prometa dos veces:
 
 Segunda entrega -- la negociación:
 
-7. `V022`, propuesta versionada con reservas temporales.
+7. `V023`, propuesta versionada con reservas temporales.
 8. Aceptación, rechazo, nueva versión y comprobación de vencimiento.
 9. Hangfire y el job horario de D010.
 10. Pruebas de propuesta, vencimiento y versiones.
 
 Tercera entrega -- el trabajo físico y las pantallas:
 
-11. `V023` y la preparación con su orden de prioridad y apertura mínima.
+11. `V022` y la preparación con su orden de prioridad y apertura mínima.
 12. Bandejas de Web Core.
 13. Avance y respuesta a la propuesta en Web B2B.
 14. Pruebas de preparación y de autorización de punta a punta.
@@ -247,7 +248,7 @@ Primera entrega:
 
 Segunda entrega:
 
-- [ ] `V022`, propuesta versionada con reservas temporales.
+- [ ] `V023`, propuesta versionada con reservas temporales.
 - [ ] Aceptación, rechazo, nueva versión y vencimiento.
 - [ ] Hangfire y el job horario.
 - [ ] Pruebas de propuesta y vencimiento.
@@ -256,8 +257,10 @@ Tercera entrega:
 
 - [x] Separación física con apertura mínima en cascada para empaques y para
       contenedores de granel. 12 casos del resolutor sin base y 6 de integración.
-- [ ] `V023` con `preparacion_renglon`: registrar qué se separó realmente.
-- [ ] Sustitución por equivalencia: cumplir un pack con unidades sueltas.
+- [x] `V022` con `preparacion_renglon`: qué se pidió y qué se entregó, lado a
+      lado. El despacho egresa contra lo separado y no contra lo pedido.
+- [x] Sustitución por equivalencia, gobernada por `presentacion.controla_cerrada`.
+      6 casos del resolutor y 2 de integración.
 - [ ] Bandejas de Web Core.
 - [ ] Avance y respuesta a la propuesta en Web B2B.
 - [ ] Pruebas de preparación y autorización.
@@ -314,12 +317,21 @@ ciclo entero: el simple sin desglose, el empaquetado abriendo en cascada
 -- caja, blíster, unidad -- y el granel abriendo los contenedores mínimos y
 conservando el remanente de cada uno.
 
-Queda de la preparación:
+**La preparación está terminada.** `V022` registra qué se pidió y qué se entregó,
+la sustitución por equivalencia cumple un pack con unidades sueltas cuando la
+modalidad no se vende cerrada, y el despacho egresa contra lo separado.
 
-- `V023` con `preparacion_renglon`, para registrar qué se separó realmente y que
-  el futuro comprobante pueda explicar la diferencia.
-- La sustitución por equivalencia: cumplir un pack con unidades sueltas. Exige
-  que el despacho egrese contra lo separado y no contra lo pedido.
+La señal que gobierna la sustitución ya estaba en el catálogo:
+`presentacion.controla_cerrada`. US011 explica por qué alcanza — entregar la
+presentación cerrada no equivale a fraccionar su contenido, porque es una
+modalidad comercial con precio propio.
 
-Después sigue la **segunda entrega**: la propuesta por falta de stock. El detalle
-que necesita ya lo devuelve la aprobación en `FaltanteStock`.
+Queda de US017, contra el DoD de la historia:
+
+- **La propuesta por falta de stock**: versionada, con reserva temporal de 24
+  horas, aceptación y rechazo del creador, y pantalla en Web B2B. El detalle que
+  necesita ya lo devuelve la aprobación en `FaltanteStock`.
+- **Hangfire y el job horario** de D010, con la comprobación de vencimiento
+  también al aceptar.
+- **Las bandejas operativas de Web Core**: hoy el ciclo entero solo se opera por
+  API.
