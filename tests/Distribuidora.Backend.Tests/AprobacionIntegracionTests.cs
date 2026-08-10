@@ -118,6 +118,8 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         }
 
         await EjecutarAsync($"""
+            DELETE FROM preparacion_renglon WHERE id_pedido IN (
+                SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
             DELETE FROM reserva WHERE id_pedido IN (
                 SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
             DELETE FROM pedido_renglon WHERE id_pedido IN (
@@ -765,6 +767,70 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         // Ni una apertura ni la transición: el blíster sigue cerrado.
         Assert.Equal(1m, await EmpaqueAsync(blister, "CERRADO"));
         Assert.Equal(EstadosLogisticos.EnPreparacion, await EstadoAsync(idPedido));
+    }
+
+    /// <summary>
+    /// Un blíster pedido sin blísteres cerrados se cumple con unidades sueltas, y
+    /// el despacho egresa unidades sueltas y no un blíster: si egresara lo pedido,
+    /// la composición del depósito diría que salió un blíster que sigue ahí.
+    /// </summary>
+    [Fact]
+    public async Task UnBlisterSinBlisteresSeCumpleConSueltasYAsiSeDespacha()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var (unidad, blister, _) = await CrearCadenaEmpaquesAsync();
+
+        // Treinta sueltas y ningún blíster ni caja.
+        await EjecutarAsync($"""
+            INSERT INTO existencia (id_producto, id_deposito, cantidad)
+            VALUES ({idProducto}, {idDeposito}, 30)
+            ON CONFLICT (id_producto, id_deposito) DO UPDATE SET cantidad = 30;
+            INSERT INTO existencia_empaque (id_producto, id_deposito, id_presentacion, estado, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {unidad}, 'SUELTO', 30);
+            """);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 2m, 10m, blister));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        var preparacion = await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario);
+        Assert.True(preparacion.EsExito, preparacion.Mensaje);
+
+        var separado = Assert.Single(await repositorio.ListarPreparacionAsync(idPedido));
+        Assert.True(separado.EsSustitucion);
+        Assert.Equal(blister, separado.IdPresentacionPedida);
+        Assert.Equal(2m, separado.CantidadPedida);
+        Assert.Equal(unidad, separado.IdPresentacionEntregada);
+        Assert.Equal(20m, separado.CantidadEntregada);
+
+        Assert.True((await logistica.DespacharAsync(idPedido, idUsuario)).EsExito);
+
+        // Se descontaron veinte unidades sueltas, no dos blísteres.
+        Assert.Equal(10m, await EmpaqueAsync(unidad, "SUELTO"));
+        Assert.Equal(0m, await EmpaqueAsync(blister, "CERRADO"));
+        Assert.Equal(10m, await LeerExistenciaAsync(idProducto));
+    }
+
+    [Fact]
+    public async Task LaPreparacionDeUnProductoSimpleTambienQuedaRegistrada()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var idPedido = await PrepararAsync(10m, 4m);
+
+        var separado = Assert.Single(await repositorio.ListarPreparacionAsync(idPedido));
+        Assert.False(separado.EsSustitucion);
+        Assert.Null(separado.IdPresentacionEntregada);
+        Assert.Equal(4m, separado.CantidadBase);
     }
 
     // ------------------------------------------------------------- granel

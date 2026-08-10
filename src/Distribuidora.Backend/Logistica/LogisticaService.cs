@@ -230,15 +230,28 @@ public sealed class LogisticaService
                 "El pedido no tiene depósito de preparación.");
         }
 
+        // Se egresa contra lo que la preparación separó, no contra lo que el
+        // pedido pidió. Cuando hubo sustitución por equivalencia no son lo mismo:
+        // un pack cumplido con unidades sueltas tiene que descontar unidades
+        // sueltas, o la composición del depósito quedaría diciendo que salió un
+        // pack que sigue ahí.
+        var separado = await reservas.ListarPreparacionAsync(idPedido, cancellationToken);
+        if (separado.Count == 0)
+        {
+            return Resultado<PedidoDespachado>.Error(
+                ErroresLogistica.TransicionInvalida,
+                "El pedido no tiene una preparación registrada.");
+        }
+
         var egresos = new List<(SolicitudMovimiento, EfectoComposicion)>();
-        foreach (var renglon in pedido.Renglones)
+        foreach (var renglon in separado)
         {
             var contexto = await inventario.ResolverAsync(
                 new SolicitudOperacion(
                     renglon.IdProducto,
                     idDeposito,
-                    renglon.Cantidad,
-                    renglon.IdPresentacion,
+                    renglon.CantidadEntregada,
+                    renglon.IdPresentacionEntregada,
                     null,
                     $"Despacho del pedido {pedido.Numero}",
                     null),

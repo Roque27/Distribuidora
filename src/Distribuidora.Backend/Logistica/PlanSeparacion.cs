@@ -17,7 +17,15 @@ public sealed record NivelEmpaque(
     decimal FactorBase,
 
     int? IdPresentacionPadre,
-    decimal CantidadPorPadre);
+    decimal CantidadPorPadre,
+
+    /// <summary>
+    /// La presentación se controla cerrada. US011 lo dice sin rodeos: entregar la
+    /// presentación cerrada no equivale a fraccionar su contenido, porque es una
+    /// modalidad comercial con precio propio. Por eso una modalidad así **no se
+    /// sustituye** por su equivalente suelto: no sería la misma venta.
+    /// </summary>
+    bool ControlaCerrada = false);
 
 /// <summary>
 /// Una apertura a ejecutar: abrir <see cref="CantidadPadre"/> empaques del padre
@@ -40,11 +48,26 @@ public sealed record Apertura(
 public sealed record PlanSeparacion(
     IReadOnlyList<Apertura> Aperturas,
     bool EsPosible,
-    string? Motivo)
-{
-    public static PlanSeparacion Imposible(string motivo) => new(Array.Empty<Apertura>(), false, motivo);
+    string? Motivo,
 
-    public static PlanSeparacion Directo() => new(Array.Empty<Apertura>(), true, null);
+    /// <summary>
+    /// Modalidad de la que se toma la mercadería. Coincide con la pedida salvo
+    /// que haya sustitución por equivalencia.
+    /// </summary>
+    int IdPresentacionEntregada = 0,
+
+    /// <summary>Cuánto se toma, en unidades de la modalidad entregada.</summary>
+    decimal CantidadEntregada = 0,
+
+    /// <summary>
+    /// Se entrega una forma distinta de la pedida: un pack cumplido con unidades
+    /// sueltas. El precio no cambia -- es la misma mercadería en otra forma --
+    /// pero queda registrado para que el comprobante pueda explicarlo.
+    /// </summary>
+    bool EsSustitucion = false)
+{
+    public static PlanSeparacion Imposible(string motivo) =>
+        new(Array.Empty<Apertura>(), false, motivo);
 }
 
 /// <summary>
@@ -96,18 +119,80 @@ public static class ResolutorSeparacion
         var tentativo = new Dictionary<int, decimal>(disponible);
         var aperturas = new List<Apertura>();
 
-        if (!Obtener(cadena, tentativo, idPresentacion, cantidad, aperturas))
+        if (Obtener(cadena, tentativo, idPresentacion, cantidad, aperturas))
         {
+            Volcar(tentativo, disponible);
+            return new PlanSeparacion(aperturas, true, null, idPresentacion, cantidad);
+        }
+
+        return Sustituir(cadena, disponible, idPresentacion, cantidad);
+    }
+
+    /// <summary>
+    /// Último recurso: cumplir el renglón con el equivalente suelto.
+    ///
+    /// Es el caso de la historia: un pedido de pack sin ningún pack cerrado
+    /// disponible puede cumplirse con unidades sueltas, conservando el precio del
+    /// pack. La cantidad se convierte con el factor a unidad base, que es lo que
+    /// hace que sea la misma mercadería y no otra.
+    ///
+    /// **No se sustituye una modalidad que se controla cerrada.** US011 lo dice:
+    /// entregar la presentación cerrada no equivale a fraccionar su contenido,
+    /// porque tiene precio y modalidad propios. Cumplir una caja sellada con su
+    /// contenido suelto sería vender otra cosa.
+    /// </summary>
+    private static PlanSeparacion Sustituir(
+        IReadOnlyDictionary<int, NivelEmpaque> cadena,
+        IDictionary<int, decimal> disponible,
+        int idPresentacion,
+        decimal cantidad)
+    {
+        var pedida = cadena[idPresentacion];
+
+        if (pedida.EsBase)
+        {
+            // Ya se pidió la unidad más chica: no hay nada más suelto abajo.
             return PlanSeparacion.Imposible(
                 "No hay empaques suficientes para separar el renglón, ni siquiera abriendo.");
         }
 
+        if (pedida.ControlaCerrada)
+        {
+            return PlanSeparacion.Imposible(
+                "No quedan empaques cerrados de esa modalidad, y no se puede cumplir con "
+                + "unidades sueltas porque se vende cerrada.");
+        }
+
+        var baseNivel = cadena.Values.FirstOrDefault(nivel => nivel.EsBase);
+        if (baseNivel is null)
+        {
+            return PlanSeparacion.Imposible("El producto no tiene una modalidad base.");
+        }
+
+        var equivalente = cantidad * pedida.FactorBase;
+        var tentativo = new Dictionary<int, decimal>(disponible);
+        var aperturas = new List<Apertura>();
+
+        if (!Obtener(cadena, tentativo, baseNivel.IdPresentacion, equivalente, aperturas))
+        {
+            return PlanSeparacion.Imposible(
+                "No hay empaques suficientes para separar el renglón, ni siquiera abriendo "
+                + "ni cumpliendo con unidades sueltas.");
+        }
+
+        Volcar(tentativo, disponible);
+        return new PlanSeparacion(
+            aperturas, true, null, baseNivel.IdPresentacion, equivalente, EsSustitucion: true);
+    }
+
+    private static void Volcar(
+        Dictionary<int, decimal> tentativo,
+        IDictionary<int, decimal> disponible)
+    {
         foreach (var (presentacion, cantidadRestante) in tentativo)
         {
             disponible[presentacion] = cantidadRestante;
         }
-
-        return new PlanSeparacion(aperturas, true, null);
     }
 
     /// <summary>

@@ -84,6 +84,28 @@ public sealed record FaltanteStock(
     decimal Requerido,
     decimal Disponible);
 
+/// <summary>
+/// Qué se separó realmente para un renglón. Lo pedido y lo entregado van lado a
+/// lado porque no siempre coinciden: un pack solicitado puede cumplirse con
+/// unidades sueltas cuando no queda ninguno cerrado y la modalidad no se vende
+/// cerrada.
+///
+/// El precio no está acá: lo conserva el renglón del pedido y no se recalcula. La
+/// sustitución entrega otra forma de la misma mercadería, no otra mercadería.
+/// </summary>
+public sealed record PreparacionRenglon(
+    int IdPreparacion,
+    int IdPedido,
+    int IdRenglon,
+    int IdProducto,
+    int IdDeposito,
+    int? IdPresentacionPedida,
+    decimal CantidadPedida,
+    int? IdPresentacionEntregada,
+    decimal CantidadEntregada,
+    decimal CantidadBase,
+    bool EsSustitucion);
+
 public sealed record SolicitudAprobacion(int IdDeposito);
 
 /// <summary>

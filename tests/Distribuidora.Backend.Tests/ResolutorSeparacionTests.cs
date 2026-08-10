@@ -212,6 +212,105 @@ public sealed class ResolutorSeparacionTests
         Assert.False(plan.EsPosible);
     }
 
+    // ------------------------------------------- sustitucion por equivalencia
+
+    /// <summary>
+    /// El caso de la historia: un pedido de blíster sin ningún blíster cerrado ni
+    /// caja que abrir, pero con unidades sueltas de sobra. Se cumple con las
+    /// sueltas y queda marcado como sustitución.
+    /// </summary>
+    [Fact]
+    public void UnBlisterSinBlisteresSeCumpleConUnidadesSueltas()
+    {
+        var disponible = Disponible((Unidad, 30m));
+
+        var plan = ResolutorSeparacion.Resolver(Cadena, disponible, Blister, 2m);
+
+        Assert.True(plan.EsPosible);
+        Assert.True(plan.EsSustitucion);
+        Assert.Empty(plan.Aperturas);
+
+        // Dos blísteres de diez son veinte unidades.
+        Assert.Equal(Unidad, plan.IdPresentacionEntregada);
+        Assert.Equal(20m, plan.CantidadEntregada);
+        Assert.Equal(10m, disponible[Unidad]);
+    }
+
+    [Fact]
+    public void ElEmpaqueExactoSeUsaAntesQueLaSustitucion()
+    {
+        var disponible = Disponible((Blister, 2m), (Unidad, 30m));
+
+        var plan = ResolutorSeparacion.Resolver(Cadena, disponible, Blister, 2m);
+
+        Assert.True(plan.EsPosible);
+        Assert.False(plan.EsSustitucion);
+        Assert.Equal(Blister, plan.IdPresentacionEntregada);
+
+        // Las sueltas no se tocaron.
+        Assert.Equal(30m, disponible[Unidad]);
+    }
+
+    /// <summary>
+    /// US011: entregar la presentación cerrada no equivale a fraccionar su
+    /// contenido, porque es una modalidad comercial con precio propio. Cumplir
+    /// una caja sellada con su contenido suelto sería vender otra cosa.
+    /// </summary>
+    [Fact]
+    public void UnaModalidadQueSeControlaCerradaNoSeSustituye()
+    {
+        var cadena = new Dictionary<int, NivelEmpaque>(Cadena)
+        {
+            [Blister] = Cadena[Blister] with { ControlaCerrada = true }
+        };
+
+        var disponible = Disponible((Unidad, 30m));
+
+        var plan = ResolutorSeparacion.Resolver(cadena, disponible, Blister, 2m);
+
+        Assert.False(plan.EsPosible);
+        Assert.Contains("cerrada", plan.Motivo!);
+
+        // Y no consumió las sueltas.
+        Assert.Equal(30m, disponible[Unidad]);
+    }
+
+    [Fact]
+    public void LaSustitucionTambienPuedeNecesitarAbrir()
+    {
+        // Sin blísteres cerrados ni unidades sueltas, pero con una caja: se
+        // sustituye por sueltas y para eso hay que abrir.
+        var disponible = Disponible((Caja, 1m));
+
+        var plan = ResolutorSeparacion.Resolver(Cadena, disponible, Blister, 25m);
+
+        // Veinticinco blísteres son doscientas cincuenta unidades y la caja tiene
+        // doscientas: no alcanza ni sustituyendo.
+        Assert.False(plan.EsPosible);
+    }
+
+    [Fact]
+    public void SinUnidadesSueltasSuficientesLaSustitucionNoSalva()
+    {
+        var disponible = Disponible((Unidad, 5m));
+
+        var plan = ResolutorSeparacion.Resolver(Cadena, disponible, Blister, 2m);
+
+        Assert.False(plan.EsPosible);
+        Assert.Equal(5m, disponible[Unidad]);
+    }
+
+    [Fact]
+    public void PedirLaUnidadBaseNoIntentaSustituirse()
+    {
+        var disponible = Disponible((Unidad, 2m));
+
+        var plan = ResolutorSeparacion.Resolver(Cadena, disponible, Unidad, 5m);
+
+        Assert.False(plan.EsPosible);
+        Assert.False(plan.EsSustitucion);
+    }
+
     private static Dictionary<int, decimal> Disponible(params (int Presentacion, decimal Cantidad)[] filas)
     {
         return filas.ToDictionary(f => f.Presentacion, f => f.Cantidad);

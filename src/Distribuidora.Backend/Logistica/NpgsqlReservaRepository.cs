@@ -74,6 +74,14 @@ public interface IReservaRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Qué se separó realmente. Es lo que el despacho egresa: cuando hubo
+    /// sustitución por equivalencia, no coincide con lo que el pedido pidió.
+    /// </summary>
+    Task<IReadOnlyList<PreparacionRenglon>> ListarPreparacionAsync(
+        int idPedido,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Cancela un pedido del ciclo logístico y libera sus reservas activas. La
     /// existencia física no cambia: liberar es dejar de prometer, no devolver.
     /// </summary>
@@ -415,21 +423,36 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
                 connection, transaction, grupo.Key, cancellationToken);
 
             // Un producto simple no tiene desglose físico: no hay nada que
-            // separar, solo cantidad base.
+            // separar, solo cantidad base. Se registra igual, para que el
+            // despacho lea siempre de la misma tabla.
             if (tipoFisico == TiposFisicos.Simple)
             {
+                foreach (var renglon in grupo)
+                {
+                    await RegistrarPreparacionAsync(
+                        connection, transaction, renglon, idDeposito,
+                        null, renglon.CantidadBase, false, idUsuario, cancellationToken);
+                }
+
                 continue;
             }
 
             if (tipoFisico == TiposFisicos.Granel)
             {
-                var necesario = grupo.Sum(r => r.Cantidad);
+                var necesario = grupo.Sum(r => r.CantidadBase);
                 if (!await PrepararGranelAsync(
                         connection, transaction, grupo.Key, idDeposito, necesario,
                         idUsuario, idPedido, cancellationToken))
                 {
                     await transaction.RollbackAsync(cancellationToken);
                     return (AltaLogistica.ComposicionInsuficiente, sinAperturas);
+                }
+
+                foreach (var renglon in grupo)
+                {
+                    await RegistrarPreparacionAsync(
+                        connection, transaction, renglon, idDeposito,
+                        null, renglon.CantidadBase, false, idUsuario, cancellationToken);
                 }
 
                 continue;
@@ -487,6 +510,11 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
 
                     ejecutadas.Add(apertura);
                 }
+
+                await RegistrarPreparacionAsync(
+                    connection, transaction, renglon, idDeposito,
+                    plan.IdPresentacionEntregada, plan.CantidadEntregada,
+                    plan.EsSustitucion, idUsuario, cancellationToken);
             }
         }
 
@@ -643,34 +671,95 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
             idUsuario);
     }
 
-    private static async Task<IReadOnlyList<(int IdProducto, int? IdPresentacion, decimal Cantidad)>>
-        LeerRenglonesAsync(
-            NpgsqlConnection connection,
-            NpgsqlTransaction transaction,
-            int idPedido,
-            CancellationToken cancellationToken)
+    /// <summary>
+    /// Un renglón a separar. <c>CantidadBase</c> viene con el factor congelado en
+    /// la instantánea de US016, igual que la reserva: es lo que se le prometió al
+    /// cliente y lo que el despacho tiene que egresar.
+    /// </summary>
+    private sealed record RenglonAPreparar(
+        int IdRenglon,
+        int IdProducto,
+        int? IdPresentacion,
+        decimal Cantidad,
+        decimal CantidadBase);
+
+    private static async Task<IReadOnlyList<RenglonAPreparar>> LeerRenglonesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int idPedido,
+        CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT id_producto, id_presentacion, cantidad
+            SELECT id_renglon, id_producto, id_presentacion, cantidad,
+                   cantidad * COALESCE(factor_aplicado, 1)
             FROM pedido_renglon
             WHERE id_pedido = @idPedido
             ORDER BY id_renglon;
             """;
         command.Parameters.AddWithValue("idPedido", idPedido);
 
-        var renglones = new List<(int, int?, decimal)>();
+        var renglones = new List<RenglonAPreparar>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            renglones.Add((
+            renglones.Add(new RenglonAPreparar(
                 reader.GetInt32(0),
-                reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                reader.GetDecimal(2)));
+                reader.GetInt32(1),
+                reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                reader.GetDecimal(3),
+                reader.GetDecimal(4)));
         }
 
         return renglones;
+    }
+
+    /// <summary>
+    /// Registra qué se separó realmente para un renglón. Lo pedido y lo entregado
+    /// van lado a lado: con solo lo entregado, el comprobante no podría explicar
+    /// por qué el cliente pidió un pack y recibió seis unidades.
+    /// </summary>
+    private static async Task RegistrarPreparacionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        RenglonAPreparar renglon,
+        int idDeposito,
+        int? idPresentacionEntregada,
+        decimal cantidadEntregada,
+        bool esSustitucion,
+        int idUsuario,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO preparacion_renglon (
+                id_pedido, id_renglon, id_producto, id_deposito,
+                id_presentacion_pedida, cantidad_pedida,
+                id_presentacion_entregada, cantidad_entregada, cantidad_base,
+                es_sustitucion, id_usuario)
+            SELECT r.id_pedido, r.id_renglon, r.id_producto, @idDeposito,
+                   r.id_presentacion, r.cantidad,
+                   @entregada, @cantidadEntregada, @cantidadBase,
+                   @esSustitucion, @idUsuario
+            FROM pedido_renglon r
+            WHERE r.id_renglon = @idRenglon;
+            """;
+        command.Parameters.AddWithValue("idRenglon", renglon.IdRenglon);
+        command.Parameters.AddWithValue("idDeposito", idDeposito);
+        command.Parameters.AddWithValue("cantidadEntregada", cantidadEntregada);
+        command.Parameters.AddWithValue("cantidadBase", renglon.CantidadBase);
+        command.Parameters.AddWithValue("esSustitucion", esSustitucion);
+        command.Parameters.AddWithValue("idUsuario", idUsuario);
+        command.Parameters.Add(new NpgsqlParameter("entregada", NpgsqlTypes.NpgsqlDbType.Integer)
+        {
+            Value = idPresentacionEntregada.HasValue
+                ? idPresentacionEntregada.Value
+                : DBNull.Value
+        });
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>
@@ -687,7 +776,7 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         command.Transaction = transaction;
         command.CommandText = """
             SELECT pr.id_presentacion, pr.es_base, pr.factor_base,
-                   cp.id_presentacion_padre, cp.cantidad
+                   cp.id_presentacion_padre, cp.cantidad, pr.controla_cerrada
             FROM presentacion pr
             LEFT JOIN composicion_presentacion cp
                    ON cp.id_presentacion_hija = pr.id_presentacion
@@ -708,7 +797,8 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
                 reader.GetBoolean(1),
                 reader.GetDecimal(2),
                 reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                reader.IsDBNull(4) ? 0m : reader.GetDecimal(4));
+                reader.IsDBNull(4) ? 0m : reader.GetDecimal(4),
+                reader.GetBoolean(5));
         }
 
         return cadena;
@@ -759,6 +849,42 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         }
 
         return disponible;
+    }
+
+    public async Task<IReadOnlyList<PreparacionRenglon>> ListarPreparacionAsync(
+        int idPedido,
+        CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT id_preparacion, id_pedido, id_renglon, id_producto, id_deposito,
+                   id_presentacion_pedida, cantidad_pedida,
+                   id_presentacion_entregada, cantidad_entregada, cantidad_base,
+                   es_sustitucion
+            FROM preparacion_renglon
+            WHERE id_pedido = @idPedido
+            ORDER BY id_preparacion;
+            """);
+        command.Parameters.AddWithValue("idPedido", idPedido);
+
+        var filas = new List<PreparacionRenglon>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            filas.Add(new PreparacionRenglon(
+                reader.GetInt32(0),
+                reader.GetInt32(1),
+                reader.GetInt32(2),
+                reader.GetInt32(3),
+                reader.GetInt32(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.GetDecimal(6),
+                reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                reader.GetDecimal(8),
+                reader.GetDecimal(9),
+                reader.GetBoolean(10)));
+        }
+
+        return filas;
     }
 
     public async Task<AltaLogistica> CancelarAsync(
