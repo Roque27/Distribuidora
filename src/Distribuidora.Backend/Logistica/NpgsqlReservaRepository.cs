@@ -1,3 +1,4 @@
+using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Inventario;
 using Npgsql;
 
@@ -410,11 +411,33 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         // alcanzaba una.
         foreach (var grupo in renglones.GroupBy(r => r.IdProducto))
         {
+            var tipoFisico = await LeerTipoFisicoAsync(
+                connection, transaction, grupo.Key, cancellationToken);
+
+            // Un producto simple no tiene desglose físico: no hay nada que
+            // separar, solo cantidad base.
+            if (tipoFisico == TiposFisicos.Simple)
+            {
+                continue;
+            }
+
+            if (tipoFisico == TiposFisicos.Granel)
+            {
+                var necesario = grupo.Sum(r => r.Cantidad);
+                if (!await PrepararGranelAsync(
+                        connection, transaction, grupo.Key, idDeposito, necesario,
+                        idUsuario, idPedido, cancellationToken))
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return (AltaLogistica.ComposicionInsuficiente, sinAperturas);
+                }
+
+                continue;
+            }
+
             var cadena = await LeerCadenaAsync(
                 connection, transaction, grupo.Key, cancellationToken);
 
-            // Un producto sin cadena de empaques no se separa: es simple o es
-            // granel. El granel abre contenedores y no empaques, y llega después.
             if (cadena.Count == 0)
             {
                 continue;
@@ -469,6 +492,124 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
 
         await transaction.CommitAsync(cancellationToken);
         return (AltaLogistica.Confirmada, ejecutadas);
+    }
+
+    /// <summary>
+    /// Separa un renglón de granel abriendo los contenedores mínimos.
+    ///
+    /// Se consume primero el remanente de lo ya abierto: un contenedor a medias es
+    /// mercadería que se echa a perder si se la deja para después, y abrir otro
+    /// teniendo uno empezado multiplica las puntas abiertas sin necesidad.
+    ///
+    /// El remanente se conserva por contenedor y no se junta en una bolsa común.
+    /// Es lo que la historia pide y lo que US019 va a necesitar: dos contenedores
+    /// abiertos pueden ser de lotes distintos.
+    /// </summary>
+    private async Task<bool> PrepararGranelAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int idProducto,
+        int idDeposito,
+        decimal necesario,
+        int idUsuario,
+        int idPedido,
+        CancellationToken cancellationToken)
+    {
+        decimal abierto;
+        await using (var disponible = connection.CreateCommand())
+        {
+            disponible.Transaction = transaction;
+            disponible.CommandText = """
+                SELECT COALESCE(SUM(remanente), 0)
+                FROM contenedor_granel
+                WHERE id_producto = @idProducto AND id_deposito = @idDeposito
+                  AND estado = 'ABIERTO';
+                """;
+            disponible.Parameters.AddWithValue("idProducto", idProducto);
+            disponible.Parameters.AddWithValue("idDeposito", idDeposito);
+            abierto = (decimal)(await disponible.ExecuteScalarAsync(cancellationToken))!;
+        }
+
+        var falta = necesario - abierto;
+        if (falta <= 0)
+        {
+            return true;
+        }
+
+        var cerrados = new List<(long Id, decimal Contenido, int IdPresentacion)>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            // FOR UPDATE: dos preparaciones simultáneas del mismo producto no
+            // pueden elegir el mismo contenedor para abrir.
+            command.CommandText = """
+                SELECT id_contenedor, remanente, id_presentacion
+                FROM contenedor_granel
+                WHERE id_producto = @idProducto AND id_deposito = @idDeposito
+                  AND estado = 'CERRADO'
+                ORDER BY id_contenedor
+                FOR UPDATE;
+                """;
+            command.Parameters.AddWithValue("idProducto", idProducto);
+            command.Parameters.AddWithValue("idDeposito", idDeposito);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                cerrados.Add((reader.GetInt64(0), reader.GetDecimal(1), reader.GetInt32(2)));
+            }
+        }
+
+        foreach (var (id, contenido, idPresentacion) in cerrados)
+        {
+            if (falta <= 0)
+            {
+                break;
+            }
+
+            var (estado, remanente) = await aplicador.AbrirContenedorEnTransaccionAsync(
+                connection,
+                transaction,
+                new SolicitudMovimiento(
+                    idProducto,
+                    idDeposito,
+                    TiposMovimiento.Apertura,
+                    contenido,
+                    idPresentacion,
+                    1m,
+                    contenido,
+                    null,
+                    "Apertura automática de contenedor durante la preparación",
+                    "PEDIDO",
+                    idPedido.ToString(),
+                    DateTimeOffset.UtcNow,
+                    idUsuario),
+                id,
+                cancellationToken);
+
+            if (estado != ResultadoRegistro.Confirmado)
+            {
+                return false;
+            }
+
+            falta -= remanente;
+        }
+
+        return falta <= 0;
+    }
+
+    private static async Task<string> LeerTipoFisicoAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int idProducto,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT tipo_fisico FROM producto WHERE id_producto = @idProducto;";
+        command.Parameters.AddWithValue("idProducto", idProducto);
+
+        return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     /// <summary>

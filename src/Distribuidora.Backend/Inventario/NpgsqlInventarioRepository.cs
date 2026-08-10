@@ -57,6 +57,21 @@ public interface IAplicadorMovimientos
         decimal cantidadHijaPorPadre,
         bool hijaEsBase,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Abre un contenedor de granel dentro de una transacción ajena. Devuelve el
+    /// remanente que ese contenedor puso a disposición.
+    ///
+    /// La preparación de US017 abre los contenedores mínimos para cubrir un
+    /// renglón, y tiene que poder deshacerlos todos si el pedido no se puede
+    /// separar entero.
+    /// </summary>
+    Task<(ResultadoRegistro Estado, decimal Remanente)> AbrirContenedorEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        long idContenedor,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IInventarioRepository
@@ -247,6 +262,65 @@ public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicad
                 idPresentacionHija, cantidadHijaPorPadre, hijaEsBase, cancellationToken);
     }
 
+    public async Task<(ResultadoRegistro Estado, decimal Remanente)> AbrirContenedorEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        long idContenedor,
+        CancellationToken cancellationToken = default)
+    {
+        var (estado, remanente) = await AbrirContenedorEnComposicionAsync(
+            connection, transaction, solicitud, idContenedor, cancellationToken);
+
+        if (estado != ResultadoRegistro.Confirmado)
+        {
+            return (estado, 0m);
+        }
+
+        var (registro, _) = await AplicarAsync(
+            connection,
+            transaction,
+            solicitud with { CantidadBase = remanente },
+            EfectoComposicion.Ninguno,
+            cancellationToken);
+
+        return (registro, registro == ResultadoRegistro.Confirmado ? remanente : 0m);
+    }
+
+    /// <summary>
+    /// Marca el contenedor como abierto y devuelve lo que quedó adentro. Abrir no
+    /// tiene una cantidad que informe el operador: la cantidad del movimiento es
+    /// el contenido, y se lee del propio contenedor dentro de la transacción.
+    /// </summary>
+    private static async Task<(ResultadoRegistro Estado, decimal Remanente)>
+        AbrirContenedorEnComposicionAsync(
+            NpgsqlConnection connection,
+            NpgsqlTransaction transaction,
+            SolicitudMovimiento solicitud,
+            long idContenedor,
+            CancellationToken cancellationToken)
+    {
+        await using var apertura = connection.CreateCommand();
+        apertura.Transaction = transaction;
+        apertura.CommandText = """
+            UPDATE contenedor_granel
+            SET estado = 'ABIERTO', fecha_modificacion = NOW()
+            WHERE id_contenedor = @idContenedor
+              AND id_producto = @idProducto
+              AND id_deposito = @idDeposito
+              AND estado = 'CERRADO'
+            RETURNING remanente;
+            """;
+        apertura.Parameters.AddWithValue("idContenedor", idContenedor);
+        apertura.Parameters.AddWithValue("idProducto", solicitud.IdProducto);
+        apertura.Parameters.AddWithValue("idDeposito", solicitud.IdDeposito);
+
+        var resultado = await apertura.ExecuteScalarAsync(cancellationToken);
+        return resultado is null
+            ? (ResultadoRegistro.ComposicionInsuficiente, 0m)
+            : (ResultadoRegistro.Confirmado, (decimal)resultado);
+    }
+
     /// <summary>
     /// Consume el padre cerrado y entrega sus hijos. Una caja abierta deja de
     /// existir como caja: se convierte en lo que contenía.
@@ -288,34 +362,13 @@ public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicad
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        // Abrir un contenedor no tiene una cantidad que informe el operador: la
-        // cantidad del movimiento es el contenido que queda dentro, y se lee del
-        // propio contenedor dentro de la transacción.
-        decimal remanente;
-        await using (var apertura = connection.CreateCommand())
+        var (aperturaEstado, remanente) = await AbrirContenedorEnComposicionAsync(
+            connection, transaction, solicitud, idContenedor, cancellationToken);
+
+        if (aperturaEstado != ResultadoRegistro.Confirmado)
         {
-            apertura.Transaction = transaction;
-            apertura.CommandText = """
-                UPDATE contenedor_granel
-                SET estado = 'ABIERTO', fecha_modificacion = NOW()
-                WHERE id_contenedor = @idContenedor
-                  AND id_producto = @idProducto
-                  AND id_deposito = @idDeposito
-                  AND estado = 'CERRADO'
-                RETURNING remanente;
-                """;
-            apertura.Parameters.AddWithValue("idContenedor", idContenedor);
-            apertura.Parameters.AddWithValue("idProducto", solicitud.IdProducto);
-            apertura.Parameters.AddWithValue("idDeposito", solicitud.IdDeposito);
-
-            var resultado = await apertura.ExecuteScalarAsync(cancellationToken);
-            if (resultado is null)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return (ResultadoRegistro.ComposicionInsuficiente, null);
-            }
-
-            remanente = (decimal)resultado;
+            await transaction.RollbackAsync(cancellationToken);
+            return (aperturaEstado, null);
         }
 
         var (estado, movimiento) = await AplicarAsync(

@@ -668,6 +668,103 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         Assert.Equal(EstadosLogisticos.EnPreparacion, await EstadoAsync(idPedido));
     }
 
+    // ------------------------------------------------------------- granel
+
+    [Fact]
+    public async Task PrepararGranelAbreLosContenedoresMinimos()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var presentacion = await CrearGranelAsync();
+        await ContenedoresAsync(presentacion, contenido: 25m, cantidad: 3m);
+
+        // Treinta kilos: un contenedor de veinticinco no alcanza, dos sí.
+        var idPedido = await CrearPedidoAsync((idProducto, 30m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        var preparacion = await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario);
+        Assert.True(preparacion.EsExito, preparacion.Mensaje);
+
+        Assert.Equal(2, await ContenedoresEnEstadoAsync("ABIERTO"));
+        Assert.Equal(1, await ContenedoresEnEstadoAsync("CERRADO"));
+
+        var despacho = await logistica.DespacharAsync(idPedido, idUsuario);
+        Assert.True(despacho.EsExito, despacho.Mensaje);
+
+        // Se consumieron treinta de los cincuenta abiertos: quedan veinte
+        // repartidos entre los dos contenedores, cada uno con su remanente.
+        Assert.Equal(45m, await LeerExistenciaAsync(idProducto));
+        Assert.Equal(20m, await RemanenteAbiertoAsync());
+    }
+
+    /// <summary>
+    /// Se consume primero lo ya abierto. Un contenedor a medias es mercadería que
+    /// se echa a perder si se la deja para después, y abrir otro teniendo uno
+    /// empezado multiplica las puntas abiertas sin necesidad.
+    /// </summary>
+    [Fact]
+    public async Task ConUnContenedorYaAbiertoQueAlcanzaNoSeAbreOtro()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var presentacion = await CrearGranelAsync();
+        await ContenedoresAsync(presentacion, contenido: 25m, cantidad: 2m);
+        await EjecutarAsync($"""
+            UPDATE contenedor_granel SET estado = 'ABIERTO'
+            WHERE id_contenedor = (
+                SELECT MIN(id_contenedor) FROM contenedor_granel WHERE id_producto = {idProducto});
+            """);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+        Assert.True((await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        Assert.Equal(1, await ContenedoresEnEstadoAsync("ABIERTO"));
+        Assert.Equal(1, await ContenedoresEnEstadoAsync("CERRADO"));
+    }
+
+    [Fact]
+    public async Task SinContenedoresSuficientesElGranelNoSePrepara()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var presentacion = await CrearGranelAsync();
+        await ContenedoresAsync(presentacion, contenido: 25m, cantidad: 1m);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 25m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        // Se pide más de lo que hay físicamente en contenedores.
+        await EjecutarAsync($"UPDATE pedido_renglon SET cantidad = 40 WHERE id_pedido = {idPedido};");
+
+        var preparacion = await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario);
+
+        Assert.False(preparacion.EsExito);
+        Assert.Equal(ErroresLogistica.ComposicionInsuficiente, preparacion.Codigo);
+
+        // El contenedor sigue cerrado: no se abre a medias para después descubrir
+        // que faltaba.
+        Assert.Equal(1, await ContenedoresEnEstadoAsync("CERRADO"));
+    }
+
     // --------------------------------------------------------- cancelacion
 
     [Fact]
@@ -833,6 +930,49 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             """);
 
         return (unidad, blister, caja);
+    }
+
+    /// <summary>Convierte el producto de prueba en uno de venta a granel.</summary>
+    private async Task<int> CrearGranelAsync()
+    {
+        await EjecutarAsync($"""
+            UPDATE producto
+            SET tipo_fisico = 'GRANEL', venta_granel = TRUE,
+                cantidad_minima_venta = 0.25, incremento_venta = 0.25
+            WHERE id_producto = {idProducto};
+            """);
+
+        return await CrearPresentacionAsync(idProducto, "BOLSA", 25m);
+    }
+
+    private Task ContenedoresAsync(int idPresentacion, decimal contenido, decimal cantidad)
+    {
+        return EjecutarAsync($"""
+            INSERT INTO existencia (id_producto, id_deposito, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {Texto(contenido * cantidad)})
+            ON CONFLICT (id_producto, id_deposito) DO UPDATE SET cantidad = EXCLUDED.cantidad;
+            INSERT INTO contenedor_granel (
+                id_producto, id_deposito, id_presentacion, contenido_inicial, remanente, estado)
+            SELECT {idProducto}, {idDeposito}, {idPresentacion},
+                   {Texto(contenido)}, {Texto(contenido)}, 'CERRADO'
+            FROM generate_series(1, {(int)cantidad});
+            """);
+    }
+
+    private Task<int> ContenedoresEnEstadoAsync(string estado)
+    {
+        return EscalarAsync<int>($"""
+            SELECT count(*)::int FROM contenedor_granel
+            WHERE id_producto = {idProducto} AND estado = '{estado}';
+            """);
+    }
+
+    private Task<decimal> RemanenteAbiertoAsync()
+    {
+        return EscalarAsync<decimal>($"""
+            SELECT COALESCE(SUM(remanente), 0) FROM contenedor_granel
+            WHERE id_producto = {idProducto} AND estado = 'ABIERTO';
+            """);
     }
 
     private Task ExistenciaEmpaquetadaAsync(int idCaja, decimal cerrados, decimal baseTotal)
