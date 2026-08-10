@@ -254,7 +254,10 @@ Segunda entrega:
 
 Tercera entrega:
 
-- [ ] `V023` y la preparación física.
+- [x] Separación física con apertura mínima en cascada para empaques y para
+      contenedores de granel. 12 casos del resolutor sin base y 6 de integración.
+- [ ] `V023` con `preparacion_renglon`: registrar qué se separó realmente.
+- [ ] Sustitución por equivalencia: cumplir un pack con unidades sueltas.
 - [ ] Bandejas de Web Core.
 - [ ] Avance y respuesta a la propuesta en Web B2B.
 - [ ] Pruebas de preparación y autorización.
@@ -289,24 +292,34 @@ Tercera entrega:
 
 ## Punto de retomada
 
-**Primera entrega terminada.** `V020` y `V021` aplicadas; la disponibilidad la
-respetan el egreso, la transferencia y el ajuste de US012; y el ciclo va de
-aprobar a despachar, con cancelación que libera. 476 pruebas en verde contra
+**Primera entrega terminada y separación física resuelta.** `V020` y `V021`
+aplicadas; la disponibilidad la respetan el egreso, la transferencia y el ajuste
+de US012; y el ciclo va de aprobar a despachar, con cancelación que libera.
+494 pruebas en verde contra
 PostgreSQL, estables sobre tres corridas.
 
 Recorrido contra la aplicación con la base de demostración: aprobar reserva sin
 mover existencia, un egreso rebota con `stock_reservado` mientras la reserva
 vive, y la cancelación libera y devuelve el stock a lo disponible.
 
-**Lo que esta entrega todavía no puede hacer**, y conviene saberlo antes de
-seguir: el despacho de un producto empaquetado falla cuando la composición física
-del depósito no tiene la mercadería en un estado consumible -- por ejemplo, packs
-cerrados donde hacen falta unidades sueltas. Rechaza y revierte entero, sin
-egresar ni consumir reservas, pero no despacha. Abrir el mínimo necesario es
-justamente la preparación física de la tercera entrega, así que hasta entonces el
-ciclo completo solo corre de punta a punta sobre productos simples o sobre
-depósitos que ya tengan la composición abierta.
+**El orden de las entregas se invirtió.** La preparación física pasó adelante de
+la propuesta porque el límite de arriba resultó bloqueante: la propuesta cubre un
+flujo secundario -- negociar cuando falta stock -- mientras el principal,
+despachar lo que se vende, no funcionaba. El razonamiento original del plan
+-- "si hay que recortar se recorta ahí y el ciclo igual queda cerrado" -- era
+falso, y lo desmintió el recorrido contra la aplicación.
 
-Sigue la **segunda entrega**: la propuesta por falta de stock. El detalle que
-necesita ya lo devuelve la aprobación en `FaltanteStock`, con lo requerido y lo
-disponible por producto.
+La separación física ya está, y los tres productos de demostración recorren el
+ciclo entero: el simple sin desglose, el empaquetado abriendo en cascada
+-- caja, blíster, unidad -- y el granel abriendo los contenedores mínimos y
+conservando el remanente de cada uno.
+
+Queda de la preparación:
+
+- `V023` con `preparacion_renglon`, para registrar qué se separó realmente y que
+  el futuro comprobante pueda explicar la diferencia.
+- La sustitución por equivalencia: cumplir un pack con unidades sueltas. Exige
+  que el despacho egrese contra lo separado y no contra lo pedido.
+
+Después sigue la **segunda entrega**: la propuesta por falta de stock. El detalle
+que necesita ya lo devuelve la aprobación en `FaltanteStock`.
