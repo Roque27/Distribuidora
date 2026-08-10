@@ -121,20 +121,23 @@ Lo que hoy está mal y esta historia tiene que corregir:
     acceso de la fórmula de disponibilidad.
   - Índice por `vence_en` donde está activa y vence: es el acceso del job.
 
-`V021__create_propuestas.sql`
+`V021__extend_estados_pedido.sql`
+
+- Amplía la restricción de estados de `pedido` con `APROBADO`,
+  `AJUSTE_PENDIENTE`, `EN_PREPARACION`, `PREPARADO`, `DESPACHADO`,
+  `CANCELADO_POR_AJUSTE`, `PROPUESTA_VENCIDA` y `CANCELADO_SIN_STOCK`, y ensancha
+  la columna, que era `VARCHAR(15)` y no admitía los nombres nuevos.
+- Amplía la restricción de cancelación a los tres finales de cancelación: la de
+  V018 nombraba solo a `CANCELADO`.
+- Agrega `id_deposito_preparacion` y las fechas y usuarios de cada transición.
+
+`V022__create_propuestas.sql`
 
 - `propuesta`: `id_propuesta`, `id_pedido`, `version`, `estado` (`VIGENTE`,
   `ACEPTADA`, `RECHAZADA`, `VENCIDA`), `vence_en`, motivo, usuario y fechas.
   Única parcial de una sola propuesta vigente por pedido.
 - `propuesta_renglon`: cantidad solicitada original, cantidad propuesta, precio
   unitario congelado y motivo de la reducción.
-
-`V022__extend_estados_pedido.sql`
-
-- Amplía la restricción de estados de `pedido` con `APROBADO`,
-  `AJUSTE_PENDIENTE`, `EN_PREPARACION`, `PREPARADO`, `DESPACHADO`,
-  `CANCELADO_POR_AJUSTE`, `PROPUESTA_VENCIDA` y `CANCELADO_SIN_STOCK`.
-- Agrega `id_deposito_preparacion` y las fechas y usuarios de cada transición.
 
 `V023__create_preparacion.sql`
 
@@ -173,7 +176,7 @@ Primera entrega -- que el stock no se prometa dos veces:
 
 Segunda entrega -- la negociación:
 
-7. `V021` y `V022`, propuesta versionada con reservas temporales.
+7. `V022`, propuesta versionada con reservas temporales.
 8. Aceptación, rechazo, nueva versión y comprobación de vencimiento.
 9. Hangfire y el job horario de D010.
 10. Pruebas de propuesta, vencimiento y versiones.
@@ -237,13 +240,14 @@ Primera entrega:
 - [x] Aprobación con reserva, bloqueo, atomicidad e idempotencia. `V021` abre el
       ciclo logístico del pedido. 12 casos contra PostgreSQL, entre ellos dos
       aprobaciones simultáneas sobre el último stock.
-- [ ] Cancelación con liberación.
-- [ ] Despacho con egresos atómicos.
-- [ ] Pruebas de disponibilidad, concurrencia y transiciones.
+- [x] Cancelación con liberación.
+- [x] Despacho con egresos atómicos.
+- [x] Pruebas de disponibilidad, concurrencia y transiciones: 21 casos de ciclo
+      logístico más 9 de disponibilidad.
 
 Segunda entrega:
 
-- [ ] `V021` y `V022`, propuesta versionada con reservas temporales.
+- [ ] `V022`, propuesta versionada con reservas temporales.
 - [ ] Aceptación, rechazo, nueva versión y vencimiento.
 - [ ] Hangfire y el job horario.
 - [ ] Pruebas de propuesta y vencimiento.
@@ -285,16 +289,24 @@ Tercera entrega:
 
 ## Punto de retomada
 
-**Pasos 1 a 3 terminados**: `V020` y `V021` aplicadas, la disponibilidad
-respetada por el egreso, la transferencia y el ajuste de US012, y la aprobación
-reservando con bloqueo de `existencia`. 467 pruebas en verde contra PostgreSQL.
+**Primera entrega terminada.** `V020` y `V021` aplicadas; la disponibilidad la
+respetan el egreso, la transferencia y el ajuste de US012; y el ciclo va de
+aprobar a despachar, con cancelación que libera. 476 pruebas en verde contra
+PostgreSQL, estables sobre tres corridas.
 
-Siguen los **pasos 4 y 5**, que cierran la primera entrega:
+Recorrido contra la aplicación con la base de demostración: aprobar reserva sin
+mover existencia, un egreso rebota con `stock_reservado` mientras la reserva
+vive, y la cancelación libera y devuelve el stock a lo disponible.
 
-- Cancelación de un pedido aprobado, en preparación o preparado, liberando sus
-  reservas sin mover existencia.
-- Despacho: marcar las reservas `CONSUMIDA` y egresar en la misma transacción con
-  `IAplicadorMovimientos.AplicarEnTransaccionAsync`. El orden importa y ya está
-  previsto en el aplicador de US012: la reserva se consume antes de egresar, así
-  que para cuando el inventario mira lo comprometido esa reserva ya no está.
-  `UnaReservaConsumidaTampocoCompromete` fija ese contrato.
+**Lo que esta entrega todavía no puede hacer**, y conviene saberlo antes de
+seguir: el despacho de un producto empaquetado falla cuando la composición física
+del depósito no tiene la mercadería en un estado consumible -- por ejemplo, packs
+cerrados donde hacen falta unidades sueltas. Rechaza y revierte entero, sin
+egresar ni consumir reservas, pero no despacha. Abrir el mínimo necesario es
+justamente la preparación física de la tercera entrega, así que hasta entonces el
+ciclo completo solo corre de punta a punta sobre productos simples o sobre
+depósitos que ya tengan la composición abierta.
+
+Sigue la **segunda entrega**: la propuesta por falta de stock. El detalle que
+necesita ya lo devuelve la aprobación en `FaltanteStock`, con lo requerido y lo
+disponible por producto.
