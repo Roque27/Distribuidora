@@ -8,6 +8,8 @@ public static class PedidosServiceCollectionExtensions
     {
         services.AddSingleton<IPedidoRepository, NpgsqlPedidoRepository>();
         services.AddSingleton<PedidoService>();
+        services.AddSingleton<ICatalogoVentaRepository, NpgsqlCatalogoVentaRepository>();
+        services.AddSingleton<CatalogoVentaService>();
 
         return services;
     }

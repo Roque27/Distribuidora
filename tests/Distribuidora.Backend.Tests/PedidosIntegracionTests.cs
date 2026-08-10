@@ -81,7 +81,8 @@ public sealed class PedidosIntegracionTests : IAsyncLifetime
             comercial,
             new CotizacionService(
                 repositorioPrecios, listas, productos, new NpgsqlUnidadRepository(dataSource)),
-            administracion);
+            administracion,
+            new NpgsqlAccesoRepository(dataSource));
 
         idAdministracion = await CrearUsuarioAsync("ADM", "ADMINISTRACION");
         idVendedor = await CrearUsuarioAsync("VEN", "VENDEDOR");

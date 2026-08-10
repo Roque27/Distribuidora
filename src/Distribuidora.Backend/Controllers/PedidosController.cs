@@ -74,11 +74,40 @@ public sealed class PedidosController : ControllerBase
 {
     private readonly PedidoService pedidos;
     private readonly IdempotenciaService idempotencia;
+    private readonly CatalogoVentaService catalogo;
 
-    public PedidosController(PedidoService pedidos, IdempotenciaService idempotencia)
+    public PedidosController(
+        PedidoService pedidos,
+        IdempotenciaService idempotencia,
+        CatalogoVentaService catalogo)
     {
         this.pedidos = pedidos;
         this.idempotencia = idempotencia;
+        this.catalogo = catalogo;
+    }
+
+    /// <summary>
+    /// Qué se le puede vender a un comercio en una sucursal, ya cotizado. La
+    /// lista de precios no es un parámetro: sale del cliente.
+    /// </summary>
+    [HttpGet("catalogo")]
+    public async Task<ActionResult<PaginaCatalogo>> Catalogo(
+        [FromQuery] int idCliente,
+        [FromQuery] int idSucursal,
+        [FromQuery] string? texto = null,
+        [FromQuery] int? idCategoria = null,
+        [FromQuery] bool soloConStock = false,
+        [FromQuery] int numero = 1,
+        [FromQuery] int tamano = 25,
+        CancellationToken cancellationToken = default)
+    {
+        return ObtenerTomador() is not { } tomador
+            ? Problema(ErroresPedidos.DatosInvalidos, "La sesión no identifica al usuario.")
+            : Responder(await catalogo.ConsultarAsync(
+                new FiltroCatalogo(
+                    idCliente, idSucursal, texto, idCategoria, soloConStock, numero, tamano),
+                tomador,
+                cancellationToken: cancellationToken));
     }
 
     [HttpGet]

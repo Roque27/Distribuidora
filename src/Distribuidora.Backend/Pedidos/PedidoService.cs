@@ -19,6 +19,14 @@ public sealed record TomadorDePedido(int IdUsuario, string CodigoRol)
         string.Equals(CodigoRol, RoleCodes.Preventista, StringComparison.Ordinal);
 
     /// <summary>
+    /// La cuenta de un comercio, que opera desde Web B2B. No elige cliente: el
+    /// suyo sale del vínculo aprobado de US015, y su alcance por sucursal es el
+    /// del comercio y no el interno de un empleado.
+    /// </summary>
+    public bool EsCuentaDeComercio =>
+        string.Equals(CodigoRol, RoleCodes.Cliente, StringComparison.Ordinal);
+
+    /// <summary>
     /// Los roles internos de administración toman pedidos de cualquier cliente
     /// activo. El vendedor y el preventista quedan limitados a su cartera.
     /// </summary>
@@ -43,6 +51,7 @@ public sealed class PedidoService
     private readonly AsignacionComercialService comercial;
     private readonly CotizacionService cotizaciones;
     private readonly IAdministracionRepository administracion;
+    private readonly IAccesoRepository accesos;
 
     public PedidoService(
         IPedidoRepository pedidos,
@@ -50,7 +59,8 @@ public sealed class PedidoService
         IAsignacionComercialRepository asignaciones,
         AsignacionComercialService comercial,
         CotizacionService cotizaciones,
-        IAdministracionRepository administracion)
+        IAdministracionRepository administracion,
+        IAccesoRepository accesos)
     {
         this.pedidos = pedidos;
         this.clientes = clientes;
@@ -58,6 +68,7 @@ public sealed class PedidoService
         this.comercial = comercial;
         this.cotizaciones = cotizaciones;
         this.administracion = administracion;
+        this.accesos = accesos;
     }
 
     public Task<Pagina<Pedido>> BuscarAsync(
@@ -83,6 +94,30 @@ public sealed class PedidoService
 
         var (renglones, total) = await RecotizarAsync(pedido, cancellationToken);
         return pedido with { Renglones = renglones, Total = total };
+    }
+
+    /// <summary>
+    /// El mismo pedido, pero comprobando antes que el tomador pueda verlo. Es lo
+    /// que usan el portal y la PWA: sin esta comprobación, un identificador
+    /// adivinado alcanza para leer el pedido de otro comercio.
+    /// </summary>
+    public async Task<Resultado<Pedido>> ObtenerAsync(
+        int idPedido,
+        TomadorDePedido tomador,
+        CancellationToken cancellationToken = default)
+    {
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado<Pedido>.Error(ErroresPedidos.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (await ValidarAccesoAsync(pedido, tomador, cancellationToken) is { EsExito: false } sinAcceso)
+        {
+            return Resultado<Pedido>.Error(sinAcceso.Codigo!, sinAcceso.Mensaje!);
+        }
+
+        return Resultado<Pedido>.Exito((await ObtenerAsync(idPedido, cancellationToken))!);
     }
 
     /// <summary>
@@ -409,11 +444,20 @@ public sealed class PedidoService
     /// para el cliente, sucursal dentro del alcance del usuario y —para vendedor
     /// y preventista— cliente dentro de su cartera.
     /// </summary>
-    private async Task<Resultado<Cliente>> ValidarContextoAsync(
+    /// <summary>
+    /// Comprueba que el tomador pueda operar ese cliente en esa sucursal y
+    /// devuelve el cliente, que es de donde sale la lista de precios.
+    ///
+    /// Es público porque el catálogo cotizable necesita exactamente la misma
+    /// respuesta: qué se le puede ofrecer a este comercio en esta sucursal. Si el
+    /// catálogo repitiera la regla, el día que cambie una de las dos copias un
+    /// vendedor vería productos de un cliente que no puede pedir.
+    /// </summary>
+    public async Task<Resultado<Cliente>> ValidarContextoAsync(
         int idCliente,
         int idSucursal,
         TomadorDePedido tomador,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         var cliente = await clientes.ObtenerAsync(idCliente, cancellationToken);
         if (cliente is null)
@@ -433,6 +477,24 @@ public sealed class PedidoService
             return Resultado<Cliente>.Error(
                 ErroresPedidos.SucursalNoHabilitada,
                 "El cliente no compra en esa sucursal.");
+        }
+
+        if (tomador.EsCuentaDeComercio)
+        {
+            // El controlador del portal ni siquiera acepta el cliente como
+            // parámetro, pero la comprobación vive acá igual: si mañana otra ruta
+            // arma el contexto, la regla no depende de que esa ruta se acuerde.
+            //
+            // No se le mira el alcance interno por sucursal: una cuenta de
+            // comercio no es un empleado y no tiene ninguno. Las sucursales donde
+            // puede pedir son las habilitadas del comercio, que ya se validaron
+            // arriba.
+            var vinculado = await accesos.ResolverClienteAsync(tomador.IdUsuario, cancellationToken);
+            return vinculado == idCliente
+                ? Resultado<Cliente>.Exito(cliente)
+                : Resultado<Cliente>.Error(
+                    ErroresPedidos.FueraDeAlcance,
+                    "La cuenta no opera para ese comercio.");
         }
 
         var alcance = await administracion.ListarSucursalesDeUsuarioAsync(
@@ -469,6 +531,18 @@ public sealed class PedidoService
         TomadorDePedido tomador,
         CancellationToken cancellationToken)
     {
+        // La cuenta de comercio se comprueba antes que nada y sin atajo por
+        // creador: es la única regla que impide que un comercio toque el pedido
+        // de otro, y un atajo delante suyo la volvería opcional.
+        if (tomador.EsCuentaDeComercio)
+        {
+            var vinculado = await accesos.ResolverClienteAsync(tomador.IdUsuario, cancellationToken);
+            return vinculado == pedido.IdCliente
+                ? Resultado.Exito()
+                : Resultado.Error(
+                    ErroresPedidos.FueraDeAlcance, "El pedido no es de tu comercio.");
+        }
+
         if (pedido.IdUsuarioCreador == tomador.IdUsuario)
         {
             return Resultado.Exito();

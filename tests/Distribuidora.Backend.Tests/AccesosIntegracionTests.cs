@@ -243,7 +243,13 @@ public sealed class AccesosIntegracionTests : IAsyncLifetime
             repositorio.AprobarAsync(idSolicitud, idClienteAjeno, idAdministrador, null));
 
         Assert.Equal(1, resultados.Count(estado => estado == AltaCliente.Confirmada));
-        Assert.Single(await accesos.ListarVinculosAsync(null));
+
+        // Se cuenta por comercio y no sobre toda la tabla: otra clase de pruebas
+        // corriendo en paralelo tiene sus propios vínculos, y un conteo global
+        // convertiría eso en un fallo de esta prueba.
+        var propios = await accesos.ListarVinculosAsync(idClientePropio);
+        var ajenos = await accesos.ListarVinculosAsync(idClienteAjeno);
+        Assert.Single(propios.Concat(ajenos));
     }
 
     // ------------------------------------------------------------ aislamiento
