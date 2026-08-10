@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Inventario;
 using Distribuidora.Backend.Logistica;
@@ -141,6 +142,8 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             DELETE FROM presentacion WHERE sku LIKE '{prefijo}%';
             DELETE FROM producto WHERE codigo LIKE '{prefijo}%';
             DELETE FROM categoria WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM idempotencia WHERE id_usuario IN (
+                SELECT id_usuario FROM usuarios WHERE nombre_usuario LIKE '{prefijo}%');
             DELETE FROM usuario_sucursal WHERE id_usuario IN (
                 SELECT id_usuario FROM usuarios WHERE nombre_usuario LIKE '{prefijo}%');
             DELETE FROM deposito WHERE codigo LIKE '{prefijo}%';
@@ -281,6 +284,102 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
 
         Assert.False(resultado.EsExito);
         Assert.Equal(2m, Assert.Single(faltantes).Disponible);
+    }
+
+    // -------------------------------------------------------- idempotencia
+
+    /// <summary>
+    /// El DoD pide que aprobar sea idempotente. La clave la maneja el controlador
+    /// con el mecanismo de D005, así que la prueba arma el mismo envoltorio con el
+    /// repositorio real: si solo se comprobara el servicio, no se estaría probando
+    /// el camino que existe.
+    ///
+    /// Lo que importa no es que la segunda llamada devuelva algo, sino que **la
+    /// aprobación no se ejecute dos veces**: un reintento por conexión inestable
+    /// no puede reservar de nuevo.
+    /// </summary>
+    [Fact]
+    public async Task ReintentarLaAprobacionConLaMismaClaveNoReservaDosVeces()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var idempotencia = new IdempotenciaService(new NpgsqlIdempotenciaRepository(dataSource!));
+        var solicitud = new SolicitudAprobacion(idDeposito);
+        var clave = $"{prefijo}-apr";
+        var ejecuciones = 0;
+
+        async Task<(int Estado, string Respuesta)> Aprobar()
+        {
+            ejecuciones++;
+            var (resultado, _) = await logistica.AprobarAsync(idPedido, solicitud, idUsuario);
+            return resultado.EsExito
+                ? (200, JsonSerializer.Serialize(resultado.Valor, IdempotenciaService.OpcionesRespuesta))
+                : (409, JsonSerializer.Serialize(
+                    new { error = resultado.Codigo }, IdempotenciaService.OpcionesRespuesta));
+        }
+
+        var primera = await idempotencia.EjecutarAsync(
+            clave, idUsuario, $"logistica.aprobar:{idPedido}", solicitud, Aprobar);
+        var segunda = await idempotencia.EjecutarAsync(
+            clave, idUsuario, $"logistica.aprobar:{idPedido}", solicitud, Aprobar);
+
+        // La acción corrió una sola vez: la segunda llamada devolvió lo guardado.
+        Assert.Equal(1, ejecuciones);
+        Assert.Equal(EstadoIdempotencia.Ejecutada, primera.Estado);
+        Assert.Equal(EstadoIdempotencia.Repetida, segunda.Estado);
+        Assert.Equal(200, primera.EstadoHttp);
+        Assert.Equal(200, segunda.EstadoHttp);
+        Assert.Equal(primera.Respuesta, segunda.Respuesta);
+
+        // Y sobre todo: una sola reserva. Sin la clave, la segunda aprobación
+        // habría rebotado por estado, pero el pedido igual podría haber quedado
+        // con el compromiso duplicado si la reserva se insertara antes.
+        Assert.Single(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(EstadosLogisticos.Aprobado, await EstadoAsync(idPedido));
+    }
+
+    /// <summary>
+    /// La misma clave con otro cuerpo es un conflicto y no un reintento: si
+    /// devolviera lo guardado, aprobar contra otro depósito respondería que salió
+    /// bien sin haber reservado nada ahí.
+    /// </summary>
+    [Fact]
+    public async Task LaMismaClaveConOtroDepositoEsUnConflicto()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var idempotencia = new IdempotenciaService(new NpgsqlIdempotenciaRepository(dataSource!));
+        var clave = $"{prefijo}-conf";
+
+        Task<(int, string)> Aprobar(SolicitudAprobacion solicitud)
+        {
+            return Task.FromResult((200, JsonSerializer.Serialize(solicitud)));
+        }
+
+        var primera = await idempotencia.EjecutarAsync(
+            clave, idUsuario, $"logistica.aprobar:{idPedido}",
+            new SolicitudAprobacion(idDeposito),
+            () => Aprobar(new SolicitudAprobacion(idDeposito)));
+
+        var segunda = await idempotencia.EjecutarAsync(
+            clave, idUsuario, $"logistica.aprobar:{idPedido}",
+            new SolicitudAprobacion(idDepositoSecundario),
+            () => Aprobar(new SolicitudAprobacion(idDepositoSecundario)));
+
+        Assert.Equal(EstadoIdempotencia.Ejecutada, primera.Estado);
+        Assert.Equal(EstadoIdempotencia.Conflicto, segunda.Estado);
     }
 
     // --------------------------------------------------------- concurrencia
