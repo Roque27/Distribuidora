@@ -37,6 +37,13 @@ public static class ErroresInventario
     public const string CodigoDuplicado = "codigo_duplicado";
     public const string FueraDeAlcance = "fuera_de_alcance";
     public const string StockInsuficiente = "stock_insuficiente";
+
+    /// <summary>
+    /// La existencia alcanza pero está comprometida a pedidos. Es un código
+    /// aparte del anterior porque la acción del operador es distinta: reponer no
+    /// resuelve nada, hay que liberar o despachar el pedido que la retiene.
+    /// </summary>
+    public const string StockReservado = "stock_reservado";
     public const string PrecisionInvalida = "precision_invalida";
     public const string DatosInvalidos = "datos_invalidos";
     public const string TransferenciaInvalida = "transferencia_invalida";

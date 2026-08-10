@@ -143,11 +143,12 @@ public sealed class InventarioService
             EfectoComposicion.Ninguno,
             cancellationToken);
 
-        return estado == ResultadoRegistro.Confirmado
-            ? Resultado<ResultadoMovimiento>.Exito(movimiento!)
-            : Resultado<ResultadoMovimiento>.Error(
-                ErroresInventario.StockInsuficiente,
-                "El ajuste dejaría la existencia en negativo.");
+        // Pasa por la misma traducción que el resto de las operaciones. Antes
+        // tenía la suya, que convertía cualquier resultado no confirmado en
+        // "dejaría la existencia en negativo": con eso, un ajuste frenado por
+        // mercadería reservada mentía sobre el motivo y mandaba al operador a
+        // reponer stock que ya estaba en el depósito.
+        return Traducir(estado, movimiento, "El ajuste dejaría la existencia en negativo.");
     }
 
     public async Task<Resultado<ResultadoMovimiento>> TransferirAsync(
@@ -319,6 +320,10 @@ public sealed class InventarioService
             ResultadoRegistro.ComposicionInsuficiente => Resultado<ResultadoMovimiento>.Error(
                 ErroresInventario.ComposicionInsuficiente,
                 "La composición física no tiene esa mercadería en un estado consumible."),
+            ResultadoRegistro.StockReservado => Resultado<ResultadoMovimiento>.Error(
+                ErroresInventario.StockReservado,
+                "La mercadería está en el depósito pero reservada para pedidos. "
+                + "Liberá o despachá el pedido que la retiene."),
             _ => Resultado<ResultadoMovimiento>.Error(ErroresInventario.StockInsuficiente, mensajeStock)
         };
     }

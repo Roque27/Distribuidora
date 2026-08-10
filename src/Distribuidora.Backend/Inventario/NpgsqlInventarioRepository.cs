@@ -8,6 +8,15 @@ public enum ResultadoRegistro
     StockInsuficiente,
 
     /// <summary>
+    /// Hay existencia física suficiente, pero está comprometida a pedidos. Se
+    /// distingue de <see cref="StockInsuficiente"/> a propósito: al operador del
+    /// depósito le cambia qué hacer. Si falta mercadería hay que reponerla; si
+    /// está reservada, hay que liberar o despachar el pedido que la retiene.
+    /// </summary>
+    StockReservado,
+
+
+    /// <summary>
     /// La cantidad base alcanza, pero la composición física no tiene esa
     /// mercadería en un estado consumible. Hay que abrir empaques primero.
     /// </summary>
@@ -301,6 +310,28 @@ public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicad
         if (saldoNuevo < 0)
         {
             return (ResultadoRegistro.StockInsuficiente, null);
+        }
+
+        // Una salida no puede comerse lo que ya está prometido a un pedido. La
+        // lectura va después del FOR UPDATE de arriba: ese bloqueo es lo que
+        // serializa a esta operación contra una aprobación simultánea.
+        //
+        // Solo se comprueba cuando la mercadería sale. Un ingreso nunca reduce lo
+        // disponible, y comprobarlo igual dejaría una existencia que quedó por
+        // debajo de sus reservas sin forma de recomponerse.
+        //
+        // El despacho de un pedido no cae acá: consume su propia reserva
+        // marcándola CONSUMIDA en la misma transacción antes de egresar, así que
+        // para cuando llega a esta línea ya no está entre las activas.
+        if (delta < 0)
+        {
+            var reservado = await Disponibilidad.LeerReservadoAsync(
+                connection, transaction, solicitud.IdProducto, solicitud.IdDeposito, cancellationToken);
+
+            if (saldoNuevo < reservado)
+            {
+                return (ResultadoRegistro.StockReservado, null);
+            }
         }
 
         await using (var actualizacion = connection.CreateCommand())
