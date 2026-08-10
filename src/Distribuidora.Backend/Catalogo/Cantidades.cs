@@ -86,6 +86,36 @@ public static class Cantidades
     }
 
     /// <summary>
+    /// La mayor cantidad de granel válida que no supera <paramref name="tope"/>,
+    /// o <c>null</c> si ni el mínimo entra.
+    ///
+    /// Es el inverso de <see cref="EsCantidadGranelValida"/> y existe para la
+    /// propuesta por falta de stock de US017: cuando hay menos mercadería de la
+    /// pedida, hay que ofrecer la cantidad más grande que siga siendo vendible.
+    /// Ofrecer el disponible a secas propondría cantidades que el propio sistema
+    /// rechaza al confirmarlas.
+    ///
+    /// Redondea **hacia abajo**: proponer de más sería ofrecer mercadería que no
+    /// está.
+    /// </summary>
+    public static decimal? MayorCantidadGranelValida(
+        decimal tope,
+        decimal minimo,
+        decimal incremento,
+        UnidadMedida unidadBase)
+    {
+        if (minimo <= 0 || incremento <= 0 || tope < minimo)
+        {
+            return null;
+        }
+
+        var pasos = Math.Floor((tope - minimo) / incremento);
+        var cantidad = minimo + (pasos * incremento);
+
+        return EsCantidadGranelValida(cantidad, minimo, incremento, unidadBase) ? cantidad : null;
+    }
+
+    /// <summary>
     /// Factor total de una presentación hacia la unidad base del producto. La
     /// cantidad contenida se expresa en <paramref name="unidadContenida"/>, que
     /// debe pertenecer al mismo tipo de medición que la unidad base.

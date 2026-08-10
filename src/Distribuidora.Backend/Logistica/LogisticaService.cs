@@ -18,17 +18,20 @@ public sealed class LogisticaService
     private readonly IPedidoRepository pedidos;
     private readonly IAdministracionRepository administracion;
     private readonly InventarioService inventario;
+    private readonly IPropuestaRepository propuestas;
 
     public LogisticaService(
         IReservaRepository reservas,
         IPedidoRepository pedidos,
         IAdministracionRepository administracion,
-        InventarioService inventario)
+        InventarioService inventario,
+        IPropuestaRepository propuestas)
     {
         this.reservas = reservas;
         this.pedidos = pedidos;
         this.administracion = administracion;
         this.inventario = inventario;
+        this.propuestas = propuestas;
     }
 
     /// <summary>
@@ -299,6 +302,133 @@ public sealed class LogisticaService
                     : Mensaje(estado, Array.Empty<FaltanteStock>()));
     }
 
+    /// <summary>
+    /// Vigencia de una propuesta. La fija D010 en veinticuatro horas, y el
+    /// barrido horario existe para que el desvío real no pase de una hora.
+    /// </summary>
+    public static readonly TimeSpan VigenciaPropuesta = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Emite una propuesta reducida cuando no alcanza el stock. Ofrece la
+    /// cantidad más grande que sea válida por renglón, y reserva lo ofrecido de
+    /// forma temporal: sin esa reserva, el stock que se le mostró al cliente
+    /// podría vendérsele a otro mientras decide.
+    /// </summary>
+    public async Task<Resultado<Propuesta>> ProponerAsync(
+        int idPedido,
+        SolicitudAprobacion solicitud,
+        int idUsuario,
+        IReadOnlyDictionary<int, decimal>? reducciones = null,
+        CancellationToken cancellationToken = default)
+    {
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado<Propuesta>.Error(ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken))
+        {
+            return Resultado<Propuesta>.Error(
+                ErroresLogistica.FueraDeAlcance, "No operás en la sucursal del pedido.");
+        }
+
+        var (estado, propuesta) = await propuestas.EmitirAsync(
+            idPedido,
+            solicitud.IdDeposito,
+            idUsuario,
+            VigenciaPropuesta,
+            reducciones ?? new Dictionary<int, decimal>(),
+            cancellationToken);
+
+        return estado switch
+        {
+            AltaLogistica.Confirmada => Resultado<Propuesta>.Exito(propuesta!),
+            AltaLogistica.SinStock => Resultado<Propuesta>.Error(
+                ErroresLogistica.StockInsuficiente,
+                "Ningún renglón se puede cumplir, ni siquiera reducido."),
+            AltaLogistica.SinRenglones => Resultado<Propuesta>.Error(
+                ErroresLogistica.SinRenglones, "El pedido no tiene renglones."),
+            _ => Resultado<Propuesta>.Error(
+                ErroresLogistica.TransicionInvalida,
+                "Solo se propone sobre un pedido ingresado o con una propuesta vencida.")
+        };
+    }
+
+    public Task<Propuesta?> ObtenerPropuestaAsync(
+        int idPedido,
+        CancellationToken cancellationToken = default)
+    {
+        return propuestas.ObtenerVigenteAsync(idPedido, cancellationToken);
+    }
+
+    /// <summary>
+    /// Acepta la propuesta. La responde el creador del pedido, que en un pedido
+    /// del portal es la cuenta del comercio.
+    /// </summary>
+    public async Task<Resultado> AceptarPropuestaAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        var puede = await PuedeResponderAsync(idPedido, idUsuario, cancellationToken);
+        if (!puede.EsExito)
+        {
+            return puede;
+        }
+
+        var propuesta = await propuestas.ObtenerVigenteAsync(idPedido, cancellationToken);
+        if (propuesta is null)
+        {
+            return Resultado.Error(
+                ErroresLogistica.NoEncontrado, "El pedido no tiene una propuesta vigente.");
+        }
+
+        var estado = await propuestas.AceptarAsync(
+            propuesta.IdPropuesta, idUsuario, cancellationToken);
+
+        return estado == AltaLogistica.Confirmada
+            ? Resultado.Exito()
+            : Resultado.Error(
+                ErroresLogistica.TransicionInvalida,
+                propuesta.EstaVencida
+                    ? "La propuesta venció y ya no se puede aceptar. Pedí una nueva."
+                    : "La propuesta dejó de estar vigente.");
+    }
+
+    public async Task<Resultado> RechazarPropuestaAsync(
+        int idPedido,
+        string motivo,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(motivo))
+        {
+            return Resultado.Error(ErroresLogistica.DatosInvalidos, "Rechazar exige un motivo.");
+        }
+
+        var puede = await PuedeResponderAsync(idPedido, idUsuario, cancellationToken);
+        if (!puede.EsExito)
+        {
+            return puede;
+        }
+
+        var propuesta = await propuestas.ObtenerVigenteAsync(idPedido, cancellationToken);
+        if (propuesta is null)
+        {
+            return Resultado.Error(
+                ErroresLogistica.NoEncontrado, "El pedido no tiene una propuesta vigente.");
+        }
+
+        var estado = await propuestas.RechazarAsync(
+            propuesta.IdPropuesta, idUsuario, motivo.Trim(), cancellationToken);
+
+        return estado == AltaLogistica.Confirmada
+            ? Resultado.Exito()
+            : Resultado.Error(
+                ErroresLogistica.TransicionInvalida, "La propuesta dejó de estar vigente.");
+    }
+
     private async Task<Resultado<int>> TransicionarAsync(
         int idPedido,
         string destino,
@@ -327,6 +457,38 @@ public sealed class LogisticaService
                 ErroresLogistica.TransicionInvalida,
                 $"El pedido está {pedido.Estado.ToLowerInvariant()} y no puede pasar a "
                 + $"{destino.ToLowerInvariant()}.");
+    }
+
+    /// <summary>
+    /// Quién puede responder una propuesta: su creador, o alguien de
+    /// administración que opere en la sucursal del pedido.
+    ///
+    /// La historia pide la aceptación **del creador**. Administración entra
+    /// también porque un comercio puede contestar por teléfono y alguien tiene que
+    /// registrar esa respuesta; lo que no puede pasar es que un tercero sin
+    /// relación con el pedido la acepte.
+    /// </summary>
+    private async Task<Resultado> PuedeResponderAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken)
+    {
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado.Error(ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (pedido.IdUsuarioCreador == idUsuario)
+        {
+            return Resultado.Exito();
+        }
+
+        return await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken)
+            ? Resultado.Error(
+                ErroresLogistica.FueraDeAlcance,
+                "La propuesta la responde quien creó el pedido.")
+            : Resultado.Exito();
     }
 
     private async Task<bool> FueraDeAlcanceAsync(

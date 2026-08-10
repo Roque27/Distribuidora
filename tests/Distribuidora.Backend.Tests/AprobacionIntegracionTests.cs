@@ -27,6 +27,7 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
     private LogisticaService logistica = null!;
     private NpgsqlReservaRepository repositorio = null!;
     private InventarioService inventario = null!;
+    private NpgsqlPropuestaRepository propuestas = null!;
 
     private int idUsuario;
     private int idUsuarioAjeno;
@@ -64,11 +65,14 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             new NpgsqlPresentacionRepository(dataSource),
             new NpgsqlUnidadRepository(dataSource));
 
+        propuestas = new NpgsqlPropuestaRepository(dataSource);
+
         logistica = new LogisticaService(
             repositorio,
             new NpgsqlPedidoRepository(dataSource),
             administracionRepositorio,
-            inventario);
+            inventario,
+            propuestas);
 
         idUsuario = await CrearUsuarioAsync("U1");
         idUsuarioAjeno = await CrearUsuarioAsync("U2");
@@ -118,6 +122,11 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         }
 
         await EjecutarAsync($"""
+            DELETE FROM propuesta_renglon WHERE id_propuesta IN (
+                SELECT id_propuesta FROM propuesta WHERE id_pedido IN (
+                    SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%'));
+            DELETE FROM propuesta WHERE id_pedido IN (
+                SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
             DELETE FROM preparacion_renglon WHERE id_pedido IN (
                 SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
             DELETE FROM reserva WHERE id_pedido IN (
@@ -286,6 +295,287 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
 
         Assert.False(resultado.EsExito);
         Assert.Equal(2m, Assert.Single(faltantes).Disponible);
+    }
+
+    // ------------------------------------------------------------ propuesta
+
+    [Fact]
+    public async Task LaPropuestaOfreceLoMaximoDisponibleYReservaTemporalmente()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        var resultado = await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(resultado.EsExito, resultado.Mensaje);
+        Assert.Equal(EstadosLogisticos.AjustePendiente, await EstadoAsync(idPedido));
+
+        var propuesta = resultado.Valor!;
+        Assert.Equal(1, propuesta.Version);
+        var renglon = Assert.Single(propuesta.Renglones);
+        Assert.Equal(10m, renglon.CantidadSolicitada);
+        Assert.Equal(6m, renglon.CantidadPropuesta);
+
+        // La reserva es temporal: tiene vencimiento.
+        var reserva = Assert.Single(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(6m, reserva.CantidadBase);
+        Assert.NotNull(reserva.VenceEn);
+
+        // Y ya compromete: otro pedido no puede llevarse lo ofrecido.
+        var otro = await CrearPedidoAsync((idProducto, 6m, 1m));
+        Assert.False((await logistica.AprobarAsync(
+            otro, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+    }
+
+    /// <summary>
+    /// El pedido no se toca hasta que alguien acepta: si se editara al proponer,
+    /// se perdería qué se había pedido, que es lo que la historia manda conservar.
+    /// </summary>
+    [Fact]
+    public async Task ProponerNoModificaElPedido()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        Assert.Equal(10m, await EscalarAsync<decimal>(
+            $"SELECT cantidad FROM pedido_renglon WHERE id_pedido = {idPedido};"));
+    }
+
+    [Fact]
+    public async Task AceptarLlevaElPedidoALaCantidadPropuestaYLoAprueba()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        var aceptacion = await logistica.AceptarPropuestaAsync(idPedido, idUsuario);
+
+        Assert.True(aceptacion.EsExito, aceptacion.Mensaje);
+        Assert.Equal(EstadosLogisticos.Aprobado, await EstadoAsync(idPedido));
+        Assert.Equal(6m, await EscalarAsync<decimal>(
+            $"SELECT cantidad FROM pedido_renglon WHERE id_pedido = {idPedido};"));
+
+        // El precio unitario no cambió: reducir por falta de stock no es
+        // renegociar el precio. El total se recalcula sobre el mismo precio.
+        Assert.Equal(10m, await EscalarAsync<decimal>(
+            $"SELECT precio_unitario FROM pedido_renglon WHERE id_pedido = {idPedido};"));
+        Assert.Equal(60m, await EscalarAsync<decimal>(
+            $"SELECT total FROM pedido WHERE id_pedido = {idPedido};"));
+
+        // La reserva temporal se volvió definitiva: dejó de vencer.
+        var reserva = Assert.Single(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(EstadosReserva.Activa, reserva.Estado);
+        Assert.Null(reserva.VenceEn);
+    }
+
+    [Fact]
+    public async Task RechazarCancelaPorAjusteYLiberaLoOfrecido()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        var rechazo = await logistica.RechazarPropuestaAsync(idPedido, "No me sirve", idUsuario);
+
+        Assert.True(rechazo.EsExito, rechazo.Mensaje);
+        Assert.Equal(EstadosLogisticos.CanceladoPorAjuste, await EstadoAsync(idPedido));
+        Assert.Equal(EstadosReserva.Liberada, Assert.Single(
+            await repositorio.ListarAsync(idPedido)).Estado);
+
+        // Y lo liberado vuelve a estar disponible.
+        var otro = await CrearPedidoAsync((idProducto, 6m, 1m));
+        Assert.True((await logistica.AprobarAsync(
+            otro, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+    }
+
+    /// <summary>
+    /// D010 es explícito: el barrido horario es el mecanismo, no la única
+    /// defensa. Una propuesta vencida no se acepta aunque el job no haya pasado.
+    /// </summary>
+    [Fact]
+    public async Task UnaPropuestaVencidaNoSeAceptaAunqueElJobNoHayaPasado()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        // Se la vence a mano, sin correr el barrido.
+        await EjecutarAsync($"""
+            UPDATE propuesta SET vence_en = NOW() - INTERVAL '1 minute'
+            WHERE id_pedido = {idPedido};
+            """);
+
+        var aceptacion = await logistica.AceptarPropuestaAsync(idPedido, idUsuario);
+
+        Assert.False(aceptacion.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, aceptacion.Codigo);
+        Assert.Equal(EstadosLogisticos.AjustePendiente, await EstadoAsync(idPedido));
+    }
+
+    [Fact]
+    public async Task ElBarridoVenceLasPropuestasYLiberaSusReservas()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        await EjecutarAsync($"""
+            UPDATE propuesta SET vence_en = NOW() - INTERVAL '1 minute'
+            WHERE id_pedido = {idPedido};
+            """);
+
+        Assert.True(await propuestas.VencerAsync(idUsuario) >= 1);
+
+        Assert.Equal(EstadosLogisticos.PropuestaVencida, await EstadoAsync(idPedido));
+        Assert.Equal(EstadosReserva.Liberada, Assert.Single(
+            await repositorio.ListarAsync(idPedido)).Estado);
+
+        // Es idempotente: correrlo otra vez no vuelve a tocar nada.
+        Assert.Equal(0, await propuestas.VencerAsync(idUsuario));
+    }
+
+    [Fact]
+    public async Task SobreUnaPropuestaVencidaSePuedeEmitirOtraVersion()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+        await EjecutarAsync($"""
+            UPDATE propuesta SET vence_en = NOW() - INTERVAL '1 minute'
+            WHERE id_pedido = {idPedido};
+            """);
+        await propuestas.VencerAsync(idUsuario);
+
+        var segunda = await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(segunda.EsExito, segunda.Mensaje);
+        Assert.Equal(2, segunda.Valor!.Version);
+
+        // Se conserva el historial completo: la vencida sigue ahí.
+        Assert.Equal(2, await EscalarAsync<long>(
+            $"SELECT count(*) FROM propuesta WHERE id_pedido = {idPedido};"));
+    }
+
+    [Fact]
+    public async Task SinNadaQueOfrecerNoHayPropuesta()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 0m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        var resultado = await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.StockInsuficiente, resultado.Codigo);
+        Assert.Equal(EstadosPedido.Ingresado, await EstadoAsync(idPedido));
+    }
+
+    /// <summary>
+    /// Un renglón que no se puede cumplir se elimina de la propuesta, y al
+    /// aceptar desaparece del pedido. La historia lo pide así en lugar de
+    /// ofrecerlo en cero.
+    /// </summary>
+    [Fact]
+    public async Task ElRenglonSinCantidadValidaSeCaeDeLaPropuesta()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 5m);
+        await ExistenciaAsync(idOtroProducto, 0m);
+
+        var idPedido = await CrearPedidoAsync(
+            (idProducto, 10m, 1m), (idOtroProducto, 3m, 1m));
+
+        var resultado = await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(resultado.EsExito, resultado.Mensaje);
+        Assert.Single(resultado.Valor!.Renglones);
+
+        Assert.True((await logistica.AceptarPropuestaAsync(idPedido, idUsuario)).EsExito);
+        Assert.Equal(1, await EscalarAsync<long>(
+            $"SELECT count(*) FROM pedido_renglon WHERE id_pedido = {idPedido};"));
+    }
+
+    [Fact]
+    public async Task AdministracionPuedeReducirTodaviaMasLoPropuesto()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+        var idRenglon = await EscalarAsync<int>(
+            $"SELECT id_renglon FROM pedido_renglon WHERE id_pedido = {idPedido};");
+
+        var resultado = await logistica.ProponerAsync(
+            idPedido,
+            new SolicitudAprobacion(idDeposito),
+            idUsuario,
+            new Dictionary<int, decimal> { [idRenglon] = 4m });
+
+        Assert.True(resultado.EsExito, resultado.Mensaje);
+        Assert.Equal(4m, Assert.Single(resultado.Valor!.Renglones).CantidadPropuesta);
     }
 
     // -------------------------------------------------------- idempotencia

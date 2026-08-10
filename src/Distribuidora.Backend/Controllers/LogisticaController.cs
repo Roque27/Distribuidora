@@ -11,6 +11,18 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Distribuidora.Backend.Controllers;
 
+public sealed class PropuestaRequest
+{
+    [Range(1, int.MaxValue)]
+    public int IdDeposito { get; init; }
+
+    /// <summary>
+    /// Recortes adicionales por renglón, más allá de lo que el stock obliga.
+    /// Administración puede ofrecer menos de lo disponible; nunca más.
+    /// </summary>
+    public Dictionary<int, decimal>? Reducciones { get; init; }
+}
+
 public sealed class AprobacionPedidoRequest
 {
     /// <summary>
@@ -111,6 +123,51 @@ public sealed class LogisticaController : ControllerBase
                 Content = resultado.Respuesta
             }
         };
+    }
+
+    /// <summary>
+    /// Emite una propuesta reducida cuando no alcanza el stock. Ofrece la
+    /// cantidad más grande que sea válida por renglón y reserva lo ofrecido por
+    /// 24 horas, para que nadie se lleve mientras el cliente decide.
+    /// </summary>
+    [HttpPost("{idPedido:int}/propuesta")]
+    public async Task<ActionResult<Propuesta>> Proponer(
+        int idPedido,
+        PropuestaRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        if (ObtenerUsuario() is not { } idUsuario)
+        {
+            return Problema(ErroresLogistica.DatosInvalidos, "La sesión no identifica al usuario.");
+        }
+
+        var resultado = await logistica.ProponerAsync(
+            idPedido,
+            new SolicitudAprobacion(request.IdDeposito),
+            idUsuario,
+            request.Reducciones,
+            cancellationToken);
+
+        return resultado.EsExito
+            ? Ok(resultado.Valor)
+            : Problema(resultado.Codigo!, resultado.Mensaje!);
+    }
+
+    /// <summary>Propuesta vigente del pedido, si la hay.</summary>
+    [HttpGet("{idPedido:int}/propuesta")]
+    public async Task<ActionResult<Propuesta>> ObtenerPropuesta(
+        int idPedido,
+        CancellationToken cancellationToken)
+    {
+        var propuesta = await logistica.ObtenerPropuestaAsync(idPedido, cancellationToken);
+        return propuesta is null
+            ? Problema(ErroresLogistica.NoEncontrado, "El pedido no tiene una propuesta vigente.")
+            : Ok(propuesta);
     }
 
     /// <summary>

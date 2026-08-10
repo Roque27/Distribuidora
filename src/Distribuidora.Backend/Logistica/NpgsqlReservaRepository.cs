@@ -26,7 +26,13 @@ public enum AltaLogistica
     /// sueltas. Abrir el mínimo necesario durante la preparación es la tercera
     /// entrega; hasta entonces el despacho lo informa en lugar de improvisarlo.
     /// </summary>
-    ComposicionInsuficiente
+    ComposicionInsuficiente,
+
+    /// <summary>
+    /// Ningún renglón se puede cumplir, ni siquiera reducido. No hay propuesta
+    /// que ofrecer: el pedido se cancela por falta de stock.
+    /// </summary>
+    SinStock
 }
 
 public interface IReservaRepository

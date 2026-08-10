@@ -122,3 +122,31 @@ public sealed record PedidoDespachado(
     int IdPedido,
     string Estado,
     IReadOnlyList<long> Movimientos);
+
+/// <summary>
+/// Una versión reducida del pedido que su creador tiene que aceptar. No modifica
+/// el pedido: lo hace recién la aceptación.
+/// </summary>
+public sealed record Propuesta(
+    int IdPropuesta,
+    int IdPedido,
+    int Version,
+    string Estado,
+    DateTimeOffset VenceEn,
+    string? Motivo,
+    IReadOnlyList<RenglonDePropuesta> Renglones)
+{
+    /// <summary>
+    /// La propuesta caducó. Se pregunta acá además de comprobarlo en la
+    /// sentencia: el barrido horario de D010 puede no haber pasado todavía, y la
+    /// pantalla no debería ofrecer aceptar algo que el servidor va a rechazar.
+    /// </summary>
+    public bool EstaVencida => VenceEn <= DateTimeOffset.UtcNow;
+}
+
+public sealed record RenglonDePropuesta(
+    int IdRenglon,
+    decimal CantidadSolicitada,
+    decimal CantidadPropuesta,
+    decimal PrecioUnitario,
+    string? Motivo);
