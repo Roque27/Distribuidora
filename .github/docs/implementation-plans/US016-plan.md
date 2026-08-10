@@ -275,7 +275,8 @@ Primera entrega:
 - [x] Consulta y cancelación.
 - [x] Política `PedidosTomar` y matriz ampliada.
 - [x] Endpoints de administración.
-- [ ] Pantallas de Web Core.
+- [x] Pantallas de Web Core: bandeja con filtros y toma asistida con
+  recotización, aceptación del total cambiado y cancelación con motivo.
 - [x] Pruebas de cotización, instantánea, idempotencia y estados: 21 casos
   contra PostgreSQL, incluidas dos confirmaciones concurrentes del mismo
   borrador.
@@ -288,21 +289,41 @@ Segunda entrega:
 - [ ] Toma de pedidos en Mobile.
 - [ ] Pruebas de aislamiento y alcance sobre pedidos.
 
+## Ajustes al plan durante la ejecución
+
+- **La instantánea del renglón se arma con subconsultas correlacionadas**, no con
+  un `LEFT JOIN` en el `FROM`: PostgreSQL no deja referenciar la tabla que se
+  está actualizando dentro de una condición de join. Lo encontraron las pruebas
+  de integración; el código compilaba.
+- **La respuesta de una operación idempotente se serializaba en PascalCase.** Se
+  escribe a mano y las opciones por omisión no son las de ASP.NET, así que el
+  mismo objeto salía en dos formas distintas según se mandara o no la clave. El
+  defecto estaba también en las recepciones de US013 y en los movimientos de
+  US012, de antes de esta historia; se corrigió en los tres con una opción
+  compartida en `IdempotenciaService`.
+- **`fecha_prometida` e `id_usuario_cancela`** no estaban en el modelo del plan y
+  la historia los pide: la primera como solicitud del cliente, el segundo para
+  registrar quién canceló.
+- **La condición del número no puede atarse al estado.** Un borrador cancelado
+  queda `CANCELADO` y sin número, así que son tres reglas separadas en lugar de
+  una equivalencia.
+
 ## Punto de retomada
 
-Sin empezar. US015 está terminada, así que la precondición se cumple: hay
-clientes, sucursales habilitadas, domicilios, contexto de portal y carteras con
-su alcance.
+**Primera entrega terminada.** 404 pruebas en verde, lint y build limpios, y el
+ciclo recorrido contra la aplicación: borrador que se retoma, precio puesto por
+el servidor, cantidad de granel fuera del incremento rechazada, total viejo
+rechazado con el número nuevo, confirmación que numera y congela, y reintento con
+la misma clave devolviendo el mismo pedido.
 
-Se arranca por el **paso 1 de la secuencia**: escribir `V018`.
+Se sigue por el **paso 10 de la secuencia**: el catálogo cotizable por sucursal.
 
-Lo que conviene resolver primero dentro de ese paso, porque condiciona el resto
-del esquema: **qué se guarda en la instantánea y qué se resuelve por clave
-foránea**. Un pedido tiene que poder explicarse solo dentro de un año, y a la vez
-seguir enlazado con el cliente y el producto reales para las consultas de todos
-los días. El precedente es `orden_compra_renglon` de V012, que guarda las dos
-cosas: la clave foránea para consultar y la copia para leer.
+Lo que conviene resolver primero dentro de ese paso, porque condiciona el resto:
+**cómo se arma la consulta y cuánto tarda**. Cruza productos, presentaciones,
+precios con vigencia, exclusiones y existencias, y es la más pesada del proyecto.
+Conviene medirla con los datos de `D003` antes de construir el carrito encima:
+si hay que materializar algo, es mucho más barato descubrirlo ahora.
 
-Lo que ya no hace falta decidir: el precio no se calcula acá. `CotizacionService`
-resuelve un importe y su origen, aplica el mínimo y el incremento del granel y
-redondea una sola vez sobre el subtotal. Esta historia lo llama; no lo reescribe.
+Lo que ya no hace falta decidir: el pedido, su numeración, su instantánea y sus
+reglas de alcance están cerrados y probados. Los portales agregan quién puede
+crearlo y desde dónde, no cómo funciona.

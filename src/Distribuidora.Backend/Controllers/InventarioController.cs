@@ -242,8 +242,11 @@ public sealed class InventarioController : ControllerBase
             {
                 var interno = await accion(idUsuario);
                 return interno.EsExito
-                    ? (StatusCodes.Status200OK, JsonSerializer.Serialize(interno.Valor))
-                    : (EstadoDe(interno.Codigo!), JsonSerializer.Serialize(new { error = interno.Codigo, mensaje = interno.Mensaje }));
+                    ? (StatusCodes.Status200OK,
+                       JsonSerializer.Serialize(interno.Valor, IdempotenciaService.OpcionesRespuesta))
+                    : (EstadoDe(interno.Codigo!), JsonSerializer.Serialize(
+                        new { error = interno.Codigo, mensaje = interno.Mensaje },
+                        IdempotenciaService.OpcionesRespuesta));
             },
             cancellationToken);
 

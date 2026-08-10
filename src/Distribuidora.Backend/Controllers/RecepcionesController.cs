@@ -169,9 +169,12 @@ public sealed class RecepcionesController : ComprasControllerBase
                     request.ASolicitud(), idUsuario, excepcion.Succeeded, cancellationToken);
 
                 return interno.EsExito
-                    ? (StatusCodes.Status200OK, JsonSerializer.Serialize(interno.Valor))
+                    ? (StatusCodes.Status200OK,
+                       JsonSerializer.Serialize(interno.Valor, IdempotenciaService.OpcionesRespuesta))
                     : (EstadoDe(interno.Codigo!),
-                       JsonSerializer.Serialize(new { error = interno.Codigo, mensaje = interno.Mensaje }));
+                       JsonSerializer.Serialize(
+                           new { error = interno.Codigo, mensaje = interno.Mensaje },
+                           IdempotenciaService.OpcionesRespuesta));
             },
             cancellationToken);
 

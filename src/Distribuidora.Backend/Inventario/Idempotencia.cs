@@ -164,6 +164,17 @@ public sealed record ResultadoIdempotente(
 /// </summary>
 public sealed class IdempotenciaService
 {
+    /// <summary>
+    /// Opciones con las que se serializa la respuesta guardada.
+    ///
+    /// Tienen que ser las mismas que usa ASP.NET para el resto de la API: la
+    /// respuesta de una operación idempotente se devuelve escrita a mano, y con
+    /// las opciones por omisión salía en PascalCase mientras todos los demás
+    /// endpoints devuelven camelCase. El consumidor recibía dos formas distintas
+    /// del mismo objeto segun hubiera mandado o no la clave.
+    /// </summary>
+    public static readonly JsonSerializerOptions OpcionesRespuesta = new(JsonSerializerDefaults.Web);
+
     private readonly IIdempotenciaRepository repository;
 
     public IdempotenciaService(IIdempotenciaRepository repository)
@@ -171,6 +182,11 @@ public sealed class IdempotenciaService
         this.repository = repository;
     }
 
+    /// <summary>
+    /// Hash del cuerpo, con las opciones por omisión a propósito: cambiarlas
+    /// cambiaría el hash de las claves ya guardadas y un reintento legítimo
+    /// pasaría a responder 409 por un conflicto que no existe.
+    /// </summary>
     public static string CalcularHash(object cuerpo)
     {
         var json = JsonSerializer.Serialize(cuerpo);

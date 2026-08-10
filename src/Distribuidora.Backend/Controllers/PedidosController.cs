@@ -232,13 +232,17 @@ public sealed class PedidosController : ControllerBase
                     idPedido, request.TotalAceptado, tomador, cancellationToken);
 
                 return confirmacion.EsExito
-                    ? (StatusCodes.Status200OK, JsonSerializer.Serialize(confirmacion.Valor))
-                    : (EstadoDe(confirmacion.Codigo!), JsonSerializer.Serialize(new ProblemDetails
-                    {
-                        Status = EstadoDe(confirmacion.Codigo!),
-                        Title = confirmacion.Mensaje,
-                        Type = confirmacion.Codigo
-                    }));
+                    ? (StatusCodes.Status200OK,
+                       JsonSerializer.Serialize(
+                           confirmacion.Valor, IdempotenciaService.OpcionesRespuesta))
+                    : (EstadoDe(confirmacion.Codigo!), JsonSerializer.Serialize(
+                        new ProblemDetails
+                        {
+                            Status = EstadoDe(confirmacion.Codigo!),
+                            Title = confirmacion.Mensaje,
+                            Type = confirmacion.Codigo
+                        },
+                        IdempotenciaService.OpcionesRespuesta));
             },
             cancellationToken);
 
