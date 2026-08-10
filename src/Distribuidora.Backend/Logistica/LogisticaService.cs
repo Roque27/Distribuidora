@@ -1,3 +1,4 @@
+using System.Globalization;
 using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Inventario;
 using Distribuidora.Backend.Pedidos;
@@ -500,6 +501,19 @@ public sealed class LogisticaService
         return !alcance.Contains(idSucursal);
     }
 
+    /// <summary>
+    /// Una cantidad como la leería una persona.
+    ///
+    /// La suma de `cantidad * factor` en PostgreSQL arrastra la escala de los dos
+    /// operandos, así que cincuenta kilos llegan acá como <c>50,000000000</c>. Las
+    /// cantidades se guardan con tres decimales; mostrar más es ruido en un
+    /// mensaje que alguien tiene que leer para decidir si repone.
+    /// </summary>
+    private static string Cantidad(decimal valor)
+    {
+        return valor.ToString("0.###", CultureInfo.CurrentCulture);
+    }
+
     private static string Codigo(AltaLogistica estado)
     {
         return estado switch
@@ -525,7 +539,8 @@ public sealed class LogisticaService
             AltaLogistica.SinRenglones => "El pedido no tiene renglones que reservar.",
             AltaLogistica.StockInsuficiente => faltantes.Count == 1
                 ? $"No alcanza el stock disponible de {faltantes[0].NombreProducto}: "
-                  + $"hacen falta {faltantes[0].Requerido} y hay {faltantes[0].Disponible}."
+                  + $"hacen falta {Cantidad(faltantes[0].Requerido)} y hay "
+                  + $"{Cantidad(faltantes[0].Disponible)}."
                 : $"No alcanza el stock disponible de {faltantes.Count} productos.",
             _ => "No se pudo aprobar el pedido."
         };

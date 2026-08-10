@@ -248,10 +248,11 @@ Primera entrega:
 
 Segunda entrega:
 
-- [ ] `V023`, propuesta versionada con reservas temporales.
-- [ ] Aceptación, rechazo, nueva versión y vencimiento.
-- [ ] Hangfire y el job horario.
-- [ ] Pruebas de propuesta y vencimiento.
+- [x] `V023`, propuesta versionada con reservas temporales de 24 horas.
+- [x] Aceptación, rechazo, nueva versión y vencimiento comprobado al aceptar.
+- [x] Pruebas de propuesta y vencimiento: 10 casos contra PostgreSQL.
+- [ ] Hangfire y el job horario. El barrido está escrito y probado
+      (`IPropuestaRepository.VencerAsync`, idempotente); falta programarlo.
 
 Tercera entrega:
 
@@ -326,12 +327,24 @@ La señal que gobierna la sustitución ya estaba en el catálogo:
 presentación cerrada no equivale a fraccionar su contenido, porque es una
 modalidad comercial con precio propio.
 
-Queda de US017, contra el DoD de la historia:
+**La propuesta también está terminada del lado del servidor.** `V023` la guarda
+versionada, ofrece la cantidad más grande que siga siendo vendible, reserva lo
+ofrecido de forma temporal, y aceptar convierte esas reservas en definitivas
+llevando los renglones a la cantidad propuesta sin tocar los precios.
 
-- **La propuesta por falta de stock**: versionada, con reserva temporal de 24
-  horas, aceptación y rechazo del creador, y pantalla en Web B2B. El detalle que
-  necesita ya lo devuelve la aprobación en `FaltanteStock`.
-- **Hangfire y el job horario** de D010, con la comprobación de vencimiento
-  también al aceptar.
+Recorrido contra la aplicación: un pedido de cincuenta kilos con treinta y cinco
+disponibles rebota al aprobar con el detalle del faltante, la propuesta ofrece
+treinta y cinco, y al aceptarla el pedido queda aprobado en 420.000 con la
+reserva ya definitiva.
+
+Queda de US017:
+
+- **Hangfire y el job horario** de D010. El barrido está escrito y probado
+  -- `VencerAsync` es idempotente y cierra propuestas y reservas en una
+  transacción --, pero hoy hay que invocarlo a mano: falta la dependencia y el
+  `RecurringJob`.
+- **La pantalla de respuesta en Web B2B.** El creador de un pedido del portal es
+  la cuenta del comercio, y sin esa pantalla su propuesta solo se puede responder
+  desde administración.
 - **Las bandejas operativas de Web Core**: hoy el ciclo entero solo se opera por
   API.
