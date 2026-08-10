@@ -92,6 +92,14 @@ public sealed record Pedido(
     string? RazonSocialCliente,
     string? IdentificacionCliente,
     string? DomicilioEntrega,
+
+    /// <summary>
+    /// Depósito desde el que se prepara, elegido al aprobar en US017. Nulo
+    /// mientras el pedido no pasó por la aprobación: la reserva pertenece a un
+    /// depósito concreto y antes de aprobar todavía no hay ninguno.
+    /// </summary>
+    int? IdDepositoPreparacion,
+
     IReadOnlyList<RenglonPedido> Renglones)
 {
     /// <summary>

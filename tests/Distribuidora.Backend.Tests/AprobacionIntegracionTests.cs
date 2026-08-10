@@ -1,4 +1,5 @@
 using System.Globalization;
+using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Inventario;
 using Distribuidora.Backend.Logistica;
 using Distribuidora.Backend.Pedidos;
@@ -24,6 +25,7 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
 
     private LogisticaService logistica = null!;
     private NpgsqlReservaRepository repositorio = null!;
+    private InventarioService inventario = null!;
 
     private int idUsuario;
     private int idUsuarioAjeno;
@@ -49,12 +51,23 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         }
 
         dataSource = NpgsqlDataSource.Create(cadena);
-        repositorio = new NpgsqlReservaRepository(dataSource);
+
+        var inventarioRepositorio = new NpgsqlInventarioRepository(dataSource);
+        var administracionRepositorio = new NpgsqlAdministracionRepository(dataSource);
+
+        repositorio = new NpgsqlReservaRepository(dataSource, inventarioRepositorio);
+        inventario = new InventarioService(
+            inventarioRepositorio,
+            administracionRepositorio,
+            new NpgsqlProductoRepository(dataSource),
+            new NpgsqlPresentacionRepository(dataSource),
+            new NpgsqlUnidadRepository(dataSource));
 
         logistica = new LogisticaService(
             repositorio,
             new NpgsqlPedidoRepository(dataSource),
-            new NpgsqlAdministracionRepository(dataSource));
+            administracionRepositorio,
+            inventario);
 
         idUsuario = await CrearUsuarioAsync("U1");
         idUsuarioAjeno = await CrearUsuarioAsync("U2");
@@ -424,7 +437,226 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         Assert.Equal(0m, Assert.Single(faltantes).Disponible);
     }
 
+    // ------------------------------------------------ preparar y despachar
+
+    [Fact]
+    public async Task ElCicloCompletoDescuentaLaExistenciaReciénAlDespachar()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        // Aprobado: comprometido pero todavía en el depósito.
+        Assert.Equal(10m, await LeerExistenciaAsync(idProducto));
+
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+        Assert.Equal(EstadosLogisticos.EnPreparacion, await EstadoAsync(idPedido));
+
+        Assert.True((await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario)).EsExito);
+        Assert.Equal(10m, await LeerExistenciaAsync(idProducto));
+
+        var despacho = await logistica.DespacharAsync(idPedido, idUsuario);
+
+        Assert.True(despacho.EsExito, despacho.Mensaje);
+        Assert.Equal(EstadosLogisticos.Despachado, await EstadoAsync(idPedido));
+        Assert.Single(despacho.Valor!.Movimientos);
+
+        // El egreso recién ocurre acá.
+        Assert.Equal(6m, await LeerExistenciaAsync(idProducto));
+
+        // Y la reserva queda consumida, no borrada: el pedido despachado tiene
+        // que poder explicar de qué depósito salió.
+        var reserva = Assert.Single(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(EstadosReserva.Consumida, reserva.Estado);
+    }
+
+    [Fact]
+    public async Task UnPedidoNoSePuedeDespacharDosVeces()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var idPedido = await PrepararAsync(10m, 4m);
+
+        Assert.True((await logistica.DespacharAsync(idPedido, idUsuario)).EsExito);
+        var segundo = await logistica.DespacharAsync(idPedido, idUsuario);
+
+        Assert.False(segundo.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, segundo.Codigo);
+        Assert.Equal(6m, await LeerExistenciaAsync(idProducto));
+    }
+
+    [Fact]
+    public async Task DosDespachosSimultaneosGeneranUnSoloEgreso()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var idPedido = await PrepararAsync(10m, 4m);
+
+        var resultados = await Task.WhenAll(
+            logistica.DespacharAsync(idPedido, idUsuario),
+            logistica.DespacharAsync(idPedido, idUsuario));
+
+        Assert.Equal(1, resultados.Count(r => r.EsExito));
+        Assert.Equal(6m, await LeerExistenciaAsync(idProducto));
+    }
+
+    [Fact]
+    public async Task NoSeDespachaUnPedidoQueNoEstaPreparado()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        var despacho = await logistica.DespacharAsync(idPedido, idUsuario);
+
+        Assert.False(despacho.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, despacho.Codigo);
+        Assert.Equal(10m, await LeerExistenciaAsync(idProducto));
+    }
+
+    [Fact]
+    public async Task LaPreparacionNoArrancaSobreUnPedidoSinAprobar()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var resultado = await logistica.IniciarPreparacionAsync(idPedido, idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, resultado.Codigo);
+    }
+
+    // --------------------------------------------------------- cancelacion
+
+    [Fact]
+    public async Task CancelarLiberaLasReservasSinTocarLaExistencia()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var idPedido = await CrearPedidoAsync((idProducto, 8m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        var cancelacion = await logistica.CancelarAsync(idPedido, "Se arrepintió", idUsuario);
+
+        Assert.True(cancelacion.EsExito, cancelacion.Mensaje);
+        Assert.Equal(EstadosPedido.Cancelado, await EstadoAsync(idPedido));
+        Assert.Equal(10m, await LeerExistenciaAsync(idProducto));
+
+        var reserva = Assert.Single(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(EstadosReserva.Liberada, reserva.Estado);
+        Assert.Equal("Se arrepintió", reserva.MotivoLiberacion);
+    }
+
+    /// <summary>
+    /// Liberar devuelve la mercadería a lo disponible, que es el punto: si no lo
+    /// hiciera, cancelar dejaría stock prometido a un pedido que ya no existe.
+    /// </summary>
+    [Fact]
+    public async Task LoLiberadoVuelveAEstarDisponibleParaOtroPedido()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var primero = await CrearPedidoAsync((idProducto, 8m, 1m));
+        var segundo = await CrearPedidoAsync((idProducto, 8m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            primero, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.False((await logistica.AprobarAsync(
+            segundo, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        Assert.True((await logistica.CancelarAsync(primero, "Liberado", idUsuario)).EsExito);
+
+        var reintento = await logistica.AprobarAsync(
+            segundo, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(reintento.Resultado.EsExito, reintento.Resultado.Mensaje);
+    }
+
+    [Fact]
+    public async Task UnPedidoDespachadoYaNoSeCancela()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var idPedido = await PrepararAsync(10m, 4m);
+        Assert.True((await logistica.DespacharAsync(idPedido, idUsuario)).EsExito);
+
+        var cancelacion = await logistica.CancelarAsync(idPedido, "Tarde", idUsuario);
+
+        Assert.False(cancelacion.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, cancelacion.Codigo);
+        Assert.Equal(EstadosLogisticos.Despachado, await EstadoAsync(idPedido));
+    }
+
+    [Fact]
+    public async Task CancelarExigeMotivo()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var cancelacion = await logistica.CancelarAsync(idPedido, "   ", idUsuario);
+
+        Assert.False(cancelacion.EsExito);
+        Assert.Equal(ErroresLogistica.DatosInvalidos, cancelacion.Codigo);
+    }
+
     // ------------------------------------------------------------ auxiliares
+
+    /// <summary>Deja un pedido listo para despachar.</summary>
+    private async Task<int> PrepararAsync(decimal existencia, decimal cantidad)
+    {
+        await ExistenciaAsync(idProducto, existencia);
+        var idPedido = await CrearPedidoAsync((idProducto, cantidad, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+        Assert.True((await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        return idPedido;
+    }
 
     private Task<int> CrearPedidoAsync(params (int IdProducto, decimal Cantidad, decimal Factor)[] renglones)
     {

@@ -374,7 +374,16 @@ public sealed class InventarioService
         return Traducir(estado, movimiento, "La existencia del depósito no alcanza para ese egreso.");
     }
 
-    private sealed record ContextoMovimiento(
+    /// <summary>
+    /// Una operación ya validada y convertida a unidad base, con el efecto que
+    /// tiene sobre la composición física.
+    ///
+    /// Es público porque el despacho de US017 necesita exactamente esto y tiene
+    /// que aplicarlo dentro de su propia transacción, junto con el consumo de las
+    /// reservas. Si armara la conversión por su cuenta, el día que cambie una
+    /// regla de precisión o de empaque habría dos lugares donde cambiarla.
+    /// </summary>
+    public sealed record ContextoMovimiento(
         decimal CantidadBase,
         int? IdPresentacion,
         decimal? CantidadOriginal,
@@ -428,10 +437,10 @@ public sealed class InventarioService
                 "El usuario no opera en la sucursal de ese depósito.");
     }
 
-    private async Task<Resultado<ContextoMovimiento>> ResolverAsync(
+    public async Task<Resultado<ContextoMovimiento>> ResolverAsync(
         SolicitudOperacion solicitud,
         int idUsuario,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         if (solicitud.Cantidad <= 0)
         {

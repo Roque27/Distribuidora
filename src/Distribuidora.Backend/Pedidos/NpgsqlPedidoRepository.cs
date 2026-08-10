@@ -100,7 +100,8 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
         p.id_vendedor, p.id_preventista, p.id_domicilio_entrega, p.moneda, p.total,
         p.observacion, p.fecha_documento, p.fecha_prometida, p.fecha_confirmacion,
         p.fecha_cancelacion, p.motivo_cancelacion,
-        p.razon_social_cliente, p.identificacion_cliente, p.domicilio_entrega
+        p.razon_social_cliente, p.identificacion_cliente, p.domicilio_entrega,
+        p.id_deposito_preparacion
         """;
 
     private const string DesdeCabecera = """
@@ -628,6 +629,7 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
             reader.IsDBNull(22) ? null : reader.GetString(22),
             reader.IsDBNull(23) ? null : reader.GetString(23),
             reader.IsDBNull(24) ? null : reader.GetString(24),
+            reader.IsDBNull(25) ? null : reader.GetInt32(25),
             renglones);
     }
 

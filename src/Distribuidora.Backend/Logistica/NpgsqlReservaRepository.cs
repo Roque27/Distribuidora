@@ -17,7 +17,15 @@ public enum AltaLogistica
 
     DepositoInvalido,
     SinRenglones,
-    StockInsuficiente
+    StockInsuficiente,
+
+    /// <summary>
+    /// El egreso del despacho no encontró la mercadería en un estado físico
+    /// consumible: por ejemplo, packs cerrados donde hacían falta unidades
+    /// sueltas. Abrir el mínimo necesario durante la preparación es la tercera
+    /// entrega; hasta entonces el despacho lo informa en lugar de improvisarlo.
+    /// </summary>
+    ComposicionInsuficiente
 }
 
 public interface IReservaRepository
@@ -35,6 +43,40 @@ public interface IReservaRepository
 
     Task<IReadOnlyList<Reserva>> ListarAsync(
         int idPedido,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cambia el estado del pedido dentro del ciclo logístico sin tocar
+    /// inventario. Sirve para arrancar y confirmar la preparación, que son
+    /// transiciones puras: lo que se separa físicamente se registra en la tercera
+    /// entrega.
+    /// </summary>
+    Task<AltaLogistica> TransicionarAsync(
+        int idPedido,
+        string estadoDestino,
+        IReadOnlyCollection<string> estadosOrigen,
+        int idUsuario,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancela un pedido del ciclo logístico y libera sus reservas activas. La
+    /// existencia física no cambia: liberar es dejar de prometer, no devolver.
+    /// </summary>
+    Task<AltaLogistica> CancelarAsync(
+        int idPedido,
+        int idUsuario,
+        string motivo,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Despacha el pedido: consume sus reservas y genera los egresos, todo en una
+    /// transacción. Si falla el egreso de un renglón no se despacha ninguno ni se
+    /// libera nada, que es lo que la historia pide.
+    /// </summary>
+    Task<(AltaLogistica Estado, IReadOnlyList<long> Movimientos)> DespacharAsync(
+        int idPedido,
+        int idUsuario,
+        IReadOnlyList<(SolicitudMovimiento Solicitud, EfectoComposicion Efecto)> egresos,
         CancellationToken cancellationToken = default);
 }
 
@@ -72,10 +114,12 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         """;
 
     private readonly NpgsqlDataSource dataSource;
+    private readonly IAplicadorMovimientos aplicador;
 
-    public NpgsqlReservaRepository(NpgsqlDataSource dataSource)
+    public NpgsqlReservaRepository(NpgsqlDataSource dataSource, IAplicadorMovimientos aplicador)
     {
         this.dataSource = dataSource;
+        this.aplicador = aplicador;
     }
 
     public async Task<(AltaLogistica Estado, IReadOnlyList<FaltanteStock> Faltantes)> AprobarAsync(
@@ -274,6 +318,164 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         }
 
         return reservas;
+    }
+
+    public async Task<AltaLogistica> TransicionarAsync(
+        int idPedido,
+        string estadoDestino,
+        IReadOnlyCollection<string> estadosOrigen,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        // La preparación registra quién la arrancó y cuándo se confirmó. Solo se
+        // escribe al confirmar: mientras está en curso, la fecha diría cuándo
+        // empezó y la columna se llama fecha_preparacion.
+        var sello = estadoDestino == EstadosLogisticos.Preparado
+            ? ", fecha_preparacion = NOW(), id_usuario_prepara = @idUsuario"
+            : string.Empty;
+
+        await using var command = dataSource.CreateCommand($"""
+            UPDATE pedido
+            SET estado = @destino{sello}
+            WHERE id_pedido = @idPedido AND estado = ANY(@origenes);
+            """);
+        command.Parameters.AddWithValue("idPedido", idPedido);
+        command.Parameters.AddWithValue("destino", estadoDestino);
+        command.Parameters.AddWithValue("origenes", estadosOrigen.ToArray());
+
+        if (sello.Length > 0)
+        {
+            command.Parameters.AddWithValue("idUsuario", idUsuario);
+        }
+
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 0
+            ? AltaLogistica.EstadoInvalido
+            : AltaLogistica.Confirmada;
+    }
+
+    public async Task<AltaLogistica> CancelarAsync(
+        int idPedido,
+        int idUsuario,
+        string motivo,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await using (var cancelacion = connection.CreateCommand())
+        {
+            cancelacion.Transaction = transaction;
+            // Un pedido despachado ya no se cancela: el egreso salió y revertirlo
+            // es una devolución, que es otra historia.
+            cancelacion.CommandText = """
+                UPDATE pedido
+                SET estado = 'CANCELADO',
+                    fecha_cancelacion = NOW(),
+                    id_usuario_cancela = @idUsuario,
+                    motivo_cancelacion = @motivo
+                WHERE id_pedido = @idPedido
+                  AND estado IN ('APROBADO', 'EN_PREPARACION', 'PREPARADO');
+                """;
+            cancelacion.Parameters.AddWithValue("idPedido", idPedido);
+            cancelacion.Parameters.AddWithValue("idUsuario", idUsuario);
+            cancelacion.Parameters.AddWithValue("motivo", motivo);
+
+            if (await cancelacion.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return AltaLogistica.EstadoInvalido;
+            }
+        }
+
+        await using (var liberacion = connection.CreateCommand())
+        {
+            liberacion.Transaction = transaction;
+            liberacion.CommandText = """
+                UPDATE reserva
+                SET estado = 'LIBERADA', fecha_estado = NOW(), motivo_liberacion = @motivo
+                WHERE id_pedido = @idPedido AND estado = 'ACTIVA';
+                """;
+            liberacion.Parameters.AddWithValue("idPedido", idPedido);
+            liberacion.Parameters.AddWithValue("motivo", motivo);
+            await liberacion.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return AltaLogistica.Confirmada;
+    }
+
+    public async Task<(AltaLogistica Estado, IReadOnlyList<long> Movimientos)> DespacharAsync(
+        int idPedido,
+        int idUsuario,
+        IReadOnlyList<(SolicitudMovimiento Solicitud, EfectoComposicion Efecto)> egresos,
+        CancellationToken cancellationToken = default)
+    {
+        var sinMovimientos = Array.Empty<long>();
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        // La transición va primero, como en la aprobación: de dos despachos
+        // simultáneos solo uno encuentra el pedido preparado, y el otro sale sin
+        // haber egresado nada.
+        await using (var despacho = connection.CreateCommand())
+        {
+            despacho.Transaction = transaction;
+            despacho.CommandText = """
+                UPDATE pedido
+                SET estado = 'DESPACHADO',
+                    fecha_despacho = NOW(),
+                    id_usuario_despacha = @idUsuario
+                WHERE id_pedido = @idPedido AND estado = 'PREPARADO';
+                """;
+            despacho.Parameters.AddWithValue("idPedido", idPedido);
+            despacho.Parameters.AddWithValue("idUsuario", idUsuario);
+
+            if (await despacho.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return (AltaLogistica.EstadoInvalido, sinMovimientos);
+            }
+        }
+
+        // Las reservas se consumen **antes** de egresar, y eso no es cosmético:
+        // el aplicador de US012 rechaza una salida que deje la existencia por
+        // debajo de lo reservado. Si el pedido egresara con sus propias reservas
+        // todavía activas, se bloquearía a sí mismo.
+        await using (var consumo = connection.CreateCommand())
+        {
+            consumo.Transaction = transaction;
+            consumo.CommandText = """
+                UPDATE reserva
+                SET estado = 'CONSUMIDA', fecha_estado = NOW()
+                WHERE id_pedido = @idPedido AND estado = 'ACTIVA';
+                """;
+            consumo.Parameters.AddWithValue("idPedido", idPedido);
+            await consumo.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var movimientos = new List<long>();
+        foreach (var (solicitud, efecto) in egresos)
+        {
+            var (estado, movimiento) = await aplicador.AplicarEnTransaccionAsync(
+                connection, transaction, solicitud, efecto, cancellationToken);
+
+            if (estado != ResultadoRegistro.Confirmado)
+            {
+                // Ni un renglón despachado ni una reserva liberada a medias.
+                await transaction.RollbackAsync(cancellationToken);
+                return (
+                    estado == ResultadoRegistro.ComposicionInsuficiente
+                        ? AltaLogistica.ComposicionInsuficiente
+                        : AltaLogistica.StockInsuficiente,
+                    sinMovimientos);
+            }
+
+            movimientos.Add(movimiento!.IdMovimiento);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return (AltaLogistica.Confirmada, movimientos);
     }
 
     private static async Task<FaltanteStock> DescribirFaltanteAsync(

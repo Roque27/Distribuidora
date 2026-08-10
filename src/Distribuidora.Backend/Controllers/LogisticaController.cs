@@ -113,6 +113,81 @@ public sealed class LogisticaController : ControllerBase
         };
     }
 
+    /// <summary>
+    /// Arranca la preparación. En esta entrega es una transición: lo que se
+    /// separa físicamente se registra en la tercera.
+    /// </summary>
+    [HttpPost("{idPedido:int}/preparacion")]
+    public async Task<IActionResult> IniciarPreparacion(int idPedido, CancellationToken cancellationToken)
+    {
+        return ObtenerUsuario() is not { } idUsuario
+            ? Problema(ErroresLogistica.DatosInvalidos, "La sesión no identifica al usuario.")
+            : Traducir(await logistica.IniciarPreparacionAsync(idPedido, idUsuario, cancellationToken));
+    }
+
+    [HttpPost("{idPedido:int}/preparacion/confirmacion")]
+    public async Task<IActionResult> ConfirmarPreparacion(int idPedido, CancellationToken cancellationToken)
+    {
+        return ObtenerUsuario() is not { } idUsuario
+            ? Problema(ErroresLogistica.DatosInvalidos, "La sesión no identifica al usuario.")
+            : Traducir(await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario, cancellationToken));
+    }
+
+    /// <summary>
+    /// Despacha el pedido preparado. Genera los egresos y consume las reservas en
+    /// una sola transacción, y no se puede despachar dos veces.
+    /// </summary>
+    [HttpPost("{idPedido:int}/despacho")]
+    public async Task<ActionResult<PedidoDespachado>> Despachar(
+        int idPedido,
+        CancellationToken cancellationToken)
+    {
+        if (ObtenerUsuario() is not { } idUsuario)
+        {
+            return Problema(ErroresLogistica.DatosInvalidos, "La sesión no identifica al usuario.");
+        }
+
+        var resultado = await logistica.DespacharAsync(idPedido, idUsuario, cancellationToken);
+        return resultado.EsExito
+            ? Ok(resultado.Valor)
+            : Problema(resultado.Codigo!, resultado.Mensaje!);
+    }
+
+    /// <summary>
+    /// Cancela un pedido del ciclo logístico liberando sus reservas. La
+    /// existencia física no cambia: liberar es dejar de prometer, no devolver.
+    /// </summary>
+    [HttpPost("{idPedido:int}/cancelacion")]
+    public async Task<IActionResult> Cancelar(
+        int idPedido,
+        CancelacionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        if (ObtenerUsuario() is not { } idUsuario)
+        {
+            return Problema(ErroresLogistica.DatosInvalidos, "La sesión no identifica al usuario.");
+        }
+
+        var resultado = await logistica.CancelarAsync(
+            idPedido, request.Motivo, idUsuario, cancellationToken);
+
+        return resultado.EsExito
+            ? NoContent()
+            : Problema(resultado.Codigo!, resultado.Mensaje!);
+    }
+
+    private IActionResult Traducir(Resultado<int> resultado)
+    {
+        return resultado.EsExito
+            ? NoContent()
+            : Problema(resultado.Codigo!, resultado.Mensaje!);
+    }
+
     private IActionResult Responder(
         (Resultado<PedidoAprobado> Resultado, IReadOnlyList<FaltanteStock> Faltantes) respuesta)
     {

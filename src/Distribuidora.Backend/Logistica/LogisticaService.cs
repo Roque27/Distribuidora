@@ -17,15 +17,18 @@ public sealed class LogisticaService
     private readonly IReservaRepository reservas;
     private readonly IPedidoRepository pedidos;
     private readonly IAdministracionRepository administracion;
+    private readonly InventarioService inventario;
 
     public LogisticaService(
         IReservaRepository reservas,
         IPedidoRepository pedidos,
-        IAdministracionRepository administracion)
+        IAdministracionRepository administracion,
+        InventarioService inventario)
     {
         this.reservas = reservas;
         this.pedidos = pedidos;
         this.administracion = administracion;
+        this.inventario = inventario;
     }
 
     /// <summary>
@@ -84,6 +87,215 @@ public sealed class LogisticaService
                 solicitud.IdDeposito,
                 await reservas.ListarAsync(idPedido, cancellationToken))),
             sinFaltantes);
+    }
+
+    /// <summary>
+    /// Arranca la preparación de un pedido aprobado. En esta entrega es una
+    /// transición de estado: lo que se separa físicamente -- empaque cerrado
+    /// exacto, apertura mínima, sustitución por equivalencia -- se registra en la
+    /// tercera entrega.
+    /// </summary>
+    public Task<Resultado<int>> IniciarPreparacionAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        return TransicionarAsync(
+            idPedido,
+            EstadosLogisticos.EnPreparacion,
+            new[] { EstadosLogisticos.Aprobado },
+            idUsuario,
+            cancellationToken);
+    }
+
+    public Task<Resultado<int>> ConfirmarPreparacionAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        return TransicionarAsync(
+            idPedido,
+            EstadosLogisticos.Preparado,
+            new[] { EstadosLogisticos.EnPreparacion },
+            idUsuario,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Cancela un pedido del ciclo logístico liberando sus reservas. La
+    /// cancelación de un borrador o de un pedido recién ingresado sigue siendo de
+    /// US016: la diferencia es que acá hay mercadería comprometida que devolver a
+    /// lo disponible.
+    /// </summary>
+    public async Task<Resultado> CancelarAsync(
+        int idPedido,
+        string motivo,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(motivo))
+        {
+            return Resultado.Error(
+                ErroresLogistica.DatosInvalidos, "Cancelar exige un motivo.");
+        }
+
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado.Error(ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken))
+        {
+            return Resultado.Error(
+                ErroresLogistica.FueraDeAlcance, "No operás en la sucursal del pedido.");
+        }
+
+        var estado = await reservas.CancelarAsync(
+            idPedido, idUsuario, motivo.Trim(), cancellationToken);
+
+        return estado == AltaLogistica.Confirmada
+            ? Resultado.Exito()
+            : Resultado.Error(
+                ErroresLogistica.TransicionInvalida,
+                "Solo se cancela por acá un pedido aprobado, en preparación o preparado. "
+                + "Un despachado ya generó su egreso y revertirlo es una devolución.");
+    }
+
+    /// <summary>
+    /// Despacha el pedido preparado: consume las reservas y genera los egresos en
+    /// una sola transacción.
+    ///
+    /// Cada renglón se resuelve con <see cref="InventarioService.ResolverAsync"/>,
+    /// el mismo camino que un egreso común. Así el despacho hereda la conversión a
+    /// unidad base, las reglas de precisión y el efecto sobre la composición
+    /// física en lugar de tener su propia copia.
+    /// </summary>
+    public async Task<Resultado<PedidoDespachado>> DespacharAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado<PedidoDespachado>.Error(
+                ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (pedido.Estado != EstadosLogisticos.Preparado)
+        {
+            return Resultado<PedidoDespachado>.Error(
+                ErroresLogistica.TransicionInvalida,
+                $"Solo se despacha un pedido preparado, y este está {pedido.Estado.ToLowerInvariant()}.");
+        }
+
+        if (await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken))
+        {
+            return Resultado<PedidoDespachado>.Error(
+                ErroresLogistica.FueraDeAlcance, "No operás en la sucursal del pedido.");
+        }
+
+        if (pedido.IdDepositoPreparacion is not { } idDeposito)
+        {
+            return Resultado<PedidoDespachado>.Error(
+                ErroresLogistica.DatosInvalidos,
+                "El pedido no tiene depósito de preparación.");
+        }
+
+        var egresos = new List<(SolicitudMovimiento, EfectoComposicion)>();
+        foreach (var renglon in pedido.Renglones)
+        {
+            var contexto = await inventario.ResolverAsync(
+                new SolicitudOperacion(
+                    renglon.IdProducto,
+                    idDeposito,
+                    renglon.Cantidad,
+                    renglon.IdPresentacion,
+                    null,
+                    $"Despacho del pedido {pedido.Numero}",
+                    null),
+                idUsuario,
+                cancellationToken);
+
+            if (!contexto.EsExito)
+            {
+                return Resultado<PedidoDespachado>.Error(contexto.Codigo!, contexto.Mensaje!);
+            }
+
+            var datos = contexto.Valor!;
+            egresos.Add((
+                new SolicitudMovimiento(
+                    renglon.IdProducto,
+                    idDeposito,
+                    TiposMovimiento.Egreso,
+                    datos.CantidadBase,
+                    datos.IdPresentacion,
+                    datos.CantidadOriginal,
+                    datos.Factor,
+                    null,
+                    $"Despacho del pedido {pedido.Numero}",
+                    // El movimiento queda enlazado al renglón y no solo al
+                    // pedido: sin eso, un pedido con dos modalidades del mismo
+                    // producto no puede explicar cuál egreso corresponde a cuál.
+                    "PEDIDO_RENGLON",
+                    renglon.IdRenglon.ToString(),
+                    DateTimeOffset.UtcNow,
+                    idUsuario),
+                datos.Efecto));
+        }
+
+        var (estado, movimientos) = await reservas.DespacharAsync(
+            idPedido, idUsuario, egresos, cancellationToken);
+
+        return estado == AltaLogistica.Confirmada
+            ? Resultado<PedidoDespachado>.Exito(
+                new PedidoDespachado(idPedido, EstadosLogisticos.Despachado, movimientos))
+            : Resultado<PedidoDespachado>.Error(
+                Codigo(estado),
+                estado == AltaLogistica.ComposicionInsuficiente
+                    ? "La composición física del depósito no tiene esa mercadería en un estado "
+                      + "consumible. Hay que abrir empaques antes de despachar."
+                    : Mensaje(estado, Array.Empty<FaltanteStock>()));
+    }
+
+    private async Task<Resultado<int>> TransicionarAsync(
+        int idPedido,
+        string destino,
+        IReadOnlyCollection<string> origenes,
+        int idUsuario,
+        CancellationToken cancellationToken)
+    {
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado<int>.Error(ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken))
+        {
+            return Resultado<int>.Error(
+                ErroresLogistica.FueraDeAlcance, "No operás en la sucursal del pedido.");
+        }
+
+        var estado = await reservas.TransicionarAsync(
+            idPedido, destino, origenes, idUsuario, cancellationToken);
+
+        return estado == AltaLogistica.Confirmada
+            ? Resultado<int>.Exito(idPedido)
+            : Resultado<int>.Error(
+                ErroresLogistica.TransicionInvalida,
+                $"El pedido está {pedido.Estado.ToLowerInvariant()} y no puede pasar a "
+                + $"{destino.ToLowerInvariant()}.");
+    }
+
+    private async Task<bool> FueraDeAlcanceAsync(
+        int idSucursal,
+        int idUsuario,
+        CancellationToken cancellationToken)
+    {
+        var alcance = await administracion.ListarSucursalesDeUsuarioAsync(idUsuario, cancellationToken);
+        return !alcance.Contains(idSucursal);
     }
 
     private static string Codigo(AltaLogistica estado)
