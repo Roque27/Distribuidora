@@ -130,6 +130,7 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
               AND (@estado IS NULL OR p.estado = @estado)
               AND (@desde IS NULL OR p.fecha_documento >= @desde)
               AND (@hasta IS NULL OR p.fecha_documento <= @hasta)
+              AND (@permitidos IS NULL OR p.id_cliente = ANY(@permitidos))
             """;
 
         var pagina = Math.Max(filtro.Pagina, 1);
@@ -588,6 +589,15 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
         Agregar(command, "estado", NpgsqlDbType.Varchar, filtro.Estado);
         Agregar(command, "desde", NpgsqlDbType.TimestampTz, filtro.Desde);
         Agregar(command, "hasta", NpgsqlDbType.TimestampTz, filtro.Hasta);
+
+        // Un arreglo vacío no cotiza contra nada, que es exactamente lo que tiene
+        // que pasar con una cartera sin clientes. El nulo es la ausencia de
+        // límite, y la condición lo distingue con IS NULL.
+        Agregar(
+            command,
+            "permitidos",
+            NpgsqlDbType.Array | NpgsqlDbType.Integer,
+            filtro.ClientesPermitidos?.ToArray());
     }
 
     private static Pedido LeerCabecera(NpgsqlDataReader reader, IReadOnlyList<RenglonPedido> renglones)

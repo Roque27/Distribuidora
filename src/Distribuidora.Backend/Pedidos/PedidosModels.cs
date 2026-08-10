@@ -130,4 +130,15 @@ public sealed record FiltroPedidos(
     DateTimeOffset? Desde,
     DateTimeOffset? Hasta,
     int Pagina,
-    int Tamano);
+    int Tamano)
+{
+    /// <summary>
+    /// Clientes a los que la búsqueda queda limitada, o <c>null</c> si no hay
+    /// límite. **No lo elige quien llama**: lo pone el servicio a partir del rol,
+    /// para que un vendedor no liste la bandeja entera pidiéndola sin filtros.
+    ///
+    /// Vacío no es lo mismo que nulo: una cartera sin clientes no devuelve nada,
+    /// mientras que la ausencia de límite devuelve todo.
+    /// </summary>
+    public IReadOnlyCollection<int>? ClientesPermitidos { get; init; }
+}

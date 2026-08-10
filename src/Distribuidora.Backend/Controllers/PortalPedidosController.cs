@@ -114,6 +114,7 @@ public sealed class PortalPedidosController : ControllerBase
                 hasta,
                 pagina,
                 tamano),
+            contexto.Valor.Tomador,
             cancellationToken));
     }
 

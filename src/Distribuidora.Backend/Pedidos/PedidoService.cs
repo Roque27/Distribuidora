@@ -79,6 +79,47 @@ public sealed class PedidoService
     }
 
     /// <summary>
+    /// Bandeja acotada a lo que el tomador puede ver: su cartera si tiene una,
+    /// todo si es administración.
+    ///
+    /// El recorte se calcula acá y no en el controlador. Un vendedor que pide la
+    /// bandeja sin filtros no está haciendo nada raro — es la pantalla inicial —
+    /// y si el recorte dependiera de que la pantalla mande el filtro correcto,
+    /// pedir la misma URL a mano devolvería los pedidos de toda la instalación.
+    /// </summary>
+    public async Task<Pagina<Pedido>> BuscarAsync(
+        FiltroPedidos filtro,
+        TomadorDePedido tomador,
+        CancellationToken cancellationToken = default)
+    {
+        if (!tomador.TieneCarteraPropia && !tomador.EsCuentaDeComercio)
+        {
+            return await pedidos.BuscarAsync(filtro, cancellationToken);
+        }
+
+        if (tomador.EsCuentaDeComercio)
+        {
+            var vinculado = await accesos.ResolverClienteAsync(tomador.IdUsuario, cancellationToken);
+            return await pedidos.BuscarAsync(
+                filtro with
+                {
+                    ClientesPermitidos = vinculado is { } idCliente
+                        ? new[] { idCliente }
+                        : Array.Empty<int>()
+                },
+                cancellationToken);
+        }
+
+        var tipo = tomador.EsVendedor ? TipoAsignacion.Vendedor : TipoAsignacion.Preventista;
+        var cartera = await comercial.ListarCarteraAsync(
+            tomador.IdUsuario, tipo, null, cancellationToken);
+
+        return await pedidos.BuscarAsync(
+            filtro with { ClientesPermitidos = cartera.ToArray() },
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Devuelve el pedido. Si es borrador, sus renglones vienen recotizados con
     /// los precios de ahora y los que dejaron de poder cotizarse traen el motivo.
     /// Un pedido confirmado se devuelve tal cual quedó: es una instantánea y

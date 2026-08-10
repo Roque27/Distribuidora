@@ -117,9 +117,15 @@ public static class AuthorizationPolicies
         // dentro del servicio: la restriccion sigue al rol y no a la pantalla.
         // El cliente y el preventista toman pedidos desde el portal, con sus
         // propias politicas.
+        // El preventista toma pedidos por su cartera, igual que el vendedor de
+        // calle: la diferencia entre los dos es desde dónde trabajan, no qué
+        // pueden hacer. Sin este rol acá, la restricción por cartera que ya
+        // distingue al preventista dentro del servicio de pedidos no se alcanza
+        // nunca, porque ninguna ruta lo deja entrar.
         options.AddPolicy(PedidosTomar, policy => policy.RequireRole(
             RoleCodes.Administrador,
             RoleCodes.Administracion,
-            RoleCodes.Vendedor));
+            RoleCodes.Vendedor,
+            RoleCodes.Preventista));
     }
 }

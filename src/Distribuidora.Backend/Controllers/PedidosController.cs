@@ -124,10 +124,13 @@ public sealed class PedidosController : ControllerBase
         [FromQuery] int tamano = 25,
         CancellationToken cancellationToken = default)
     {
-        return Ok(await pedidos.BuscarAsync(
-            new FiltroPedidos(
-                numero, idCliente, idVendedor, idSucursal, canal, estado, desde, hasta, pagina, tamano),
-            cancellationToken));
+        return ObtenerTomador() is not { } tomador
+            ? Problema(ErroresPedidos.DatosInvalidos, "La sesión no identifica al usuario.")
+            : Ok(await pedidos.BuscarAsync(
+                new FiltroPedidos(
+                    numero, idCliente, idVendedor, idSucursal, canal, estado, desde, hasta, pagina, tamano),
+                tomador,
+                cancellationToken));
     }
 
     /// <summary>
@@ -137,10 +140,12 @@ public sealed class PedidosController : ControllerBase
     [HttpGet("{idPedido:int}")]
     public async Task<ActionResult<Pedido>> Obtener(int idPedido, CancellationToken cancellationToken)
     {
-        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
-        return pedido is null
-            ? Problema(ErroresPedidos.NoEncontrado, "El pedido no existe.")
-            : Ok(pedido);
+        // Va por la sobrecarga que comprueba el acceso: la bandeja ya recorta por
+        // cartera, y sin esta comprobación un identificador escrito a mano en la
+        // barra de direcciones se saltearía ese recorte.
+        return ObtenerTomador() is not { } tomador
+            ? Problema(ErroresPedidos.DatosInvalidos, "La sesión no identifica al usuario.")
+            : Responder(await pedidos.ObtenerAsync(idPedido, tomador, cancellationToken));
     }
 
     /// <summary>

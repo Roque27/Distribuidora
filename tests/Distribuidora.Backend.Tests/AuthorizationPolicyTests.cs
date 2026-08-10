@@ -97,11 +97,15 @@ public sealed class AuthorizationPolicyTests
                 RoleCodes.Administrador,
                 RoleCodes.Administracion
             },
+            // El preventista toma pedidos por su cartera igual que el vendedor de
+            // calle: cambia desde dónde trabaja, no qué puede hacer. La cartera lo
+            // acota dentro del servicio, no acá.
             [AuthorizationPolicies.PedidosTomar] = new[]
             {
                 RoleCodes.Administrador,
                 RoleCodes.Administracion,
-                RoleCodes.Vendedor
+                RoleCodes.Vendedor,
+                RoleCodes.Preventista
             }
         };
 

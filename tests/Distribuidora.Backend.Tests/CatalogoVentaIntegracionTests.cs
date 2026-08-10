@@ -785,7 +785,119 @@ public sealed class CatalogoVentaIntegracionTests : IAsyncLifetime
         Assert.Equal(2000m, leido.Valor.Total);
     }
 
+    // -------------------------------------------------- bandeja y su recorte
+
+    /// <summary>
+    /// La bandeja sin filtros es la pantalla inicial del vendedor, así que el
+    /// recorte por cartera no puede depender de que la pantalla mande el filtro:
+    /// pedir la misma URL a mano devolvería los pedidos de toda la instalación.
+    /// </summary>
+    [Fact]
+    public async Task LaBandejaDeUnVendedorSoloTraeLosPedidosDeSuCartera()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var propio = await AbrirComoAdministracionAsync(idCliente);
+        var ajeno = await AbrirComoAdministracionAsync(idClienteAjeno);
+
+        var bandeja = await pedidos.BuscarAsync(Bandeja(), Vendedor());
+        var identificadores = bandeja.Elementos.Select(p => p.IdPedido).ToArray();
+
+        Assert.Contains(propio, identificadores);
+        Assert.DoesNotContain(ajeno, identificadores);
+    }
+
+    [Fact]
+    public async Task LaBandejaDeAdministracionNoSeRecorta()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var propio = await AbrirComoAdministracionAsync(idCliente);
+        var ajeno = await AbrirComoAdministracionAsync(idClienteAjeno);
+
+        var bandeja = await pedidos.BuscarAsync(Bandeja(), Administracion());
+        var identificadores = bandeja.Elementos.Select(p => p.IdPedido).ToArray();
+
+        Assert.Contains(propio, identificadores);
+        Assert.Contains(ajeno, identificadores);
+    }
+
+    [Fact]
+    public async Task LaBandejaDeUnaCuentaDeComercioSoloTraeSusPedidos()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var propio = await AbrirComoAdministracionAsync(idCliente);
+        var ajeno = await AbrirComoAdministracionAsync(idClienteAjeno);
+
+        var bandeja = await pedidos.BuscarAsync(Bandeja(), CuentaComercio());
+        var identificadores = bandeja.Elementos.Select(p => p.IdPedido).ToArray();
+
+        Assert.Contains(propio, identificadores);
+        Assert.DoesNotContain(ajeno, identificadores);
+    }
+
+    /// <summary>
+    /// Filtrar por un cliente ajeno no ensancha el recorte: la condición de la
+    /// cartera y la del filtro se aplican las dos, no una en lugar de la otra.
+    /// </summary>
+    [Fact]
+    public async Task ElFiltroPorClienteNoEsquivaLaCartera()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await AbrirComoAdministracionAsync(idClienteAjeno);
+
+        var bandeja = await pedidos.BuscarAsync(
+            Bandeja() with { IdCliente = idClienteAjeno }, Vendedor());
+
+        Assert.Empty(bandeja.Elementos);
+    }
+
+    [Fact]
+    public async Task UnVendedorNoLeeElPedidoDeUnClienteFueraDeSuCartera()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var ajeno = await AbrirComoAdministracionAsync(idClienteAjeno);
+
+        var lectura = await pedidos.ObtenerAsync(ajeno, Vendedor());
+
+        Assert.False(lectura.EsExito);
+        Assert.Equal(ErroresPedidos.FueraDeCartera, lectura.Codigo);
+    }
+
     // ------------------------------------------------------------ auxiliares
+
+    private static FiltroPedidos Bandeja()
+    {
+        return new FiltroPedidos(null, null, null, null, null, null, null, null, 1, 100);
+    }
+
+    private async Task<int> AbrirComoAdministracionAsync(int cliente)
+    {
+        var abierto = await pedidos.AbrirBorradorAsync(
+            new SolicitudPedido(cliente, idSucursal, CanalPedido.WebCore, null, null, null),
+            Administracion());
+
+        Assert.True(abierto.EsExito, abierto.Mensaje);
+        return abierto.Valor!.IdPedido;
+    }
 
     private FiltroCatalogo Filtro(int? cliente = null, int? sucursal = null)
     {
