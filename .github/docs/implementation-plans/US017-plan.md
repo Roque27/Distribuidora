@@ -231,8 +231,9 @@ sobrevenden.
 
 Primera entrega:
 
-- [ ] `V020` y la fórmula de disponibilidad compartida.
-- [ ] Egreso, transferencia y ajuste de US012 respetando la disponibilidad.
+- [x] `V020` y la fórmula de disponibilidad compartida.
+- [x] Egreso, transferencia y ajuste de US012 respetando la disponibilidad.
+      9 casos contra PostgreSQL.
 - [ ] Aprobación con reserva, bloqueo, atomicidad e idempotencia.
 - [ ] Cancelación con liberación.
 - [ ] Despacho con egresos atómicos.
@@ -254,9 +255,23 @@ Tercera entrega:
 
 ## Ajustes al plan durante la ejecución
 
-Se completa a medida que la ejecución obligue a apartarse de lo escrito.
+- **`AjustarAsync` no usaba la traducción común de resultados sino la suya**, que
+  convertía cualquier resultado no confirmado en "el ajuste dejaría la existencia
+  en negativo". Con el código nuevo de stock reservado, un ajuste frenado por
+  mercadería comprometida mentía sobre el motivo y mandaba al operador a reponer
+  stock que ya estaba en el depósito. Es un defecto anterior a esta historia que
+  el código nuevo dejó a la vista. Lo encontró la prueba del ajuste.
+- **El ajuste declara la cantidad contada y no una diferencia.** No cambia el
+  código, pero costó una prueba mal escrita: el servicio calcula el delta contra
+  el saldo teórico, así que pasarle un número negativo significa "conté menos que
+  cero" y da existencia negativa, no una baja.
 
 ## Punto de retomada
 
-Plan escrito, sin implementar. Se arranca por el **paso 1**: la fórmula de
-disponibilidad, que es lo que todo lo demás usa.
+**Pasos 1 y 2 terminados**: `V020` aplicada y la disponibilidad respetada por el
+egreso, la transferencia y el ajuste de US012. 448 pruebas en verde contra
+PostgreSQL, estables sobre tres corridas.
+
+Sigue el **paso 3**: la aprobación con reserva, bloqueo de `existencia`,
+atomicidad e idempotencia de D005. La fórmula que necesita ya está en
+`Disponibilidad.ReservadoSql`.
