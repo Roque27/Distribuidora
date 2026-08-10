@@ -283,11 +283,19 @@ Primera entrega:
 
 Segunda entrega:
 
-- [ ] Catálogo cotizable por sucursal con señal de stock.
-- [ ] Endpoints del portal, sin identificador de cliente.
-- [ ] Catálogo, carrito e historial en Web B2B.
-- [ ] Toma de pedidos en Mobile.
-- [ ] Pruebas de aislamiento y alcance sobre pedidos.
+- [x] Catálogo cotizable por sucursal con señal de stock, con `V019` para el
+  índice de ordenamiento. Medido antes de construirlo (ver abajo).
+- [x] Endpoints del portal, sin identificador de cliente: catálogo, carrito,
+  historial, confirmación idempotente y cancelación en `/api/portal`.
+- [x] Catálogo, carrito e historial en Web B2B.
+- [x] Toma de pedidos en Mobile.
+- [x] Pruebas de aislamiento y alcance sobre pedidos: 30 casos contra
+  PostgreSQL, entre ellos que una cuenta de comercio no lee, no modifica y no
+  lista el pedido de otro comercio, y que la bandeja de un vendedor no se
+  ensancha filtrando por un cliente ajeno.
+- [x] La toma de Web Core pasa a ofrecer el catálogo cotizable en lugar del
+  catálogo de productos: antes listaba productos sin precio o fuera del surtido
+  y el usuario se enteraba al fallar el alta.
 
 ## Ajustes al plan durante la ejecución
 
@@ -307,16 +315,53 @@ Segunda entrega:
 - **La condición del número no puede atarse al estado.** Un borrador cancelado
   queda `CANCELADO` y sin número, así que son tres reglas separadas en lugar de
   una equivalencia.
+- **El catálogo se pagina por producto y no por modalidad.** Medido contra 5.000
+  productos y 15.000 presentaciones: armar el catálogo entero y recortarlo con
+  `LIMIT` tarda 54 ms y la página 2 cuesta igual que la 1, porque el `ORDER BY`
+  obliga a materializar las 15.355 filas antes de quedarse con 50. Recortando
+  primero la ventana de productos y expandiendo después solo esos, la misma
+  página baja a 0,5 ms. La medición aportó tres cosas más:
+  - **Las dos fuentes de precio van en un `UNION ALL` dentro de un solo `EXISTS`,
+    no en un `OR` de dos.** Dan el mismo conjunto —se comprobó sobre los 3.750
+    productos de la medición, sin una diferencia— pero el `OR` impide
+    correlacionar y PostgreSQL lee las tablas de precios enteras: 5,7 ms contra
+    0,5 ms.
+  - **La ventana exige modalidad vendible con precio, no solo precio.** Con la
+    condición laxa, 167 de 3.750 productos entraban a la página y salían después
+    al no aportar ninguna modalidad, y cada página volvía corta.
+  - **La página no trae el total y eso es deliberado.** Contarlo cuesta 88 ms
+    contra 0,5 ms de la página, y crece con el catálogo mientras la página no.
+    En su lugar se pide un producto de más y se informa si hay página siguiente.
+  - `V019` agrega un único índice: los precios ya estaban cubiertos por
+    `idx_precio_lista_clave` y por los índices gist de las restricciones de
+    exclusión de V013, y la señal de stock por `pk_existencia`.
+- **La protección del último administrador no se sostenía bajo concurrencia**
+  (defecto de US020, encontrado por su propia prueba, que fallaba de forma
+  intermitente solo con la suite completa). La condición viajaba dentro del
+  `UPDATE`, pero en READ COMMITTED PostgreSQL reevalúa la fila que la sentencia
+  modifica y no las filas ajenas que mira la subconsulta: dos inactivaciones
+  simultáneas veían cada una al otro administrador todavía activo y las dos
+  pasaban. Se corrigió bloqueando a los administradores activos antes de
+  contarlos, en la inactivación y en el cambio de rol.
+- **`PedidosTomar` no incluía `PREVENTISTA`**, así que un preventista no podía
+  tomar pedidos por ningún lado: el portal es de comercios y `/api/pedidos` lo
+  rechazaba. Toda la lógica de su cartera dentro de `PedidoService` era
+  inalcanzable. El rol se agregó a la política.
+- **La bandeja no aplicaba la cartera.** `GET /api/pedidos` sin filtros devolvía
+  los pedidos de toda la instalación a un vendedor, y `GET /api/pedidos/{id}` no
+  comprobaba acceso. El recorte pasó al servicio, donde ninguna ruta puede
+  saltearlo: filtrar por un cliente ajeno tampoco lo ensancha.
 
 ## Punto de retomada
 
-**Primera entrega terminada.** 404 pruebas en verde, lint y build limpios, y el
-ciclo recorrido contra la aplicación: borrador que se retoma, precio puesto por
-el servidor, cantidad de granel fuera del incremento rechazada, total viejo
-rechazado con el número nuevo, confirmación que numera y congela, y reintento con
-la misma clave devolviendo el mismo pedido.
+**US016 terminada.** 439 pruebas en verde y estables sobre cinco corridas
+completas, lint y build limpios en los tres frontends, y el catálogo recorrido
+contra la aplicación: importe global en una sucursal y sobrescrito en la otra,
+granel con su mínimo e incremento, señal de stock booleana y rechazo con
+`sucursal_no_habilitada` para un comercio que no compra ahí.
 
-Se sigue por el **paso 10 de la secuencia**: el catálogo cotizable por sucursal.
+Lo que sigue es **US017**: aprobación, reserva, preparación y despacho. Confirmar
+un pedido no toca inventario, así que la reserva arranca de cero.
 
 Lo que conviene resolver primero dentro de ese paso, porque condiciona el resto:
 **cómo se arma la consulta y cuánto tarda**. Cruza productos, presentaciones,
