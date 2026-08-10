@@ -26,6 +26,7 @@ public static class AuthorizationPolicies
     public const string UsuariosAdministrar = "UsuariosAdministrar";
     public const string ClientesAdministrar = "ClientesAdministrar";
     public const string PedidosTomar = "PedidosTomar";
+    public const string PedidosAprobar = "PedidosAprobar";
 
     public static void Configure(AuthorizationOptions options)
     {
@@ -127,5 +128,12 @@ public static class AuthorizationPolicies
             RoleCodes.Administracion,
             RoleCodes.Vendedor,
             RoleCodes.Preventista));
+
+        // Aprobar compromete mercaderia real: reserva stock y se lo quita a
+        // cualquier otro pedido. La historia lo restringe a administracion, y por
+        // eso el vendedor y el preventista quedan afuera aunque tomen el pedido.
+        options.AddPolicy(PedidosAprobar, policy => policy.RequireRole(
+            RoleCodes.Administrador,
+            RoleCodes.Administracion));
     }
 }

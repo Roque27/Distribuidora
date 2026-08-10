@@ -106,6 +106,14 @@ public sealed class AuthorizationPolicyTests
                 RoleCodes.Administracion,
                 RoleCodes.Vendedor,
                 RoleCodes.Preventista
+            },
+            // Aprobar es más estrecho que tomar: compromete mercadería real y se
+            // la quita a cualquier otro pedido. Un vendedor carga el pedido pero
+            // no decide a quién se le saca el stock.
+            [AuthorizationPolicies.PedidosAprobar] = new[]
+            {
+                RoleCodes.Administrador,
+                RoleCodes.Administracion
             }
         };
 

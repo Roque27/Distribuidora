@@ -1,0 +1,551 @@
+using System.Globalization;
+using Distribuidora.Backend.Inventario;
+using Distribuidora.Backend.Logistica;
+using Distribuidora.Backend.Pedidos;
+using Npgsql;
+using Xunit;
+
+namespace Distribuidora.Backend.Tests;
+
+/// <summary>
+/// Aprobación de pedidos con reserva, contra PostgreSQL real.
+///
+/// Lo que importa vive en el motor: la atomicidad de reservar todos los renglones
+/// o ninguno, la condición de estado dentro de la sentencia y, sobre todo, el
+/// bloqueo de existencias que impide que dos pedidos vendan la misma mercadería.
+/// Nada de eso se puede probar con un doble.
+/// </summary>
+public sealed class AprobacionIntegracionTests : IAsyncLifetime
+{
+    private const string VariableConexion = "DISTRIBUIDORA_TEST_CONNECTION";
+
+    private readonly string prefijo = $"AP{Guid.NewGuid():N}"[..10].ToUpperInvariant();
+    private NpgsqlDataSource? dataSource;
+
+    private LogisticaService logistica = null!;
+    private NpgsqlReservaRepository repositorio = null!;
+
+    private int idUsuario;
+    private int idUsuarioAjeno;
+    private int idSucursal;
+    private int idSucursalAjena;
+    private int idDeposito;
+    private int idDepositoSecundario;
+    private int idDepositoAjeno;
+    private int idProducto;
+    private int idOtroProducto;
+    private int idCliente;
+    private int idLista;
+    private int idDomicilio;
+
+    private bool HayBase => dataSource is not null;
+
+    public async Task InitializeAsync()
+    {
+        var cadena = Environment.GetEnvironmentVariable(VariableConexion);
+        if (string.IsNullOrWhiteSpace(cadena))
+        {
+            return;
+        }
+
+        dataSource = NpgsqlDataSource.Create(cadena);
+        repositorio = new NpgsqlReservaRepository(dataSource);
+
+        logistica = new LogisticaService(
+            repositorio,
+            new NpgsqlPedidoRepository(dataSource),
+            new NpgsqlAdministracionRepository(dataSource));
+
+        idUsuario = await CrearUsuarioAsync("U1");
+        idUsuarioAjeno = await CrearUsuarioAsync("U2");
+
+        idSucursal = await EscalarAsync<int>(
+            $"INSERT INTO sucursal (codigo, nombre) VALUES ('{prefijo}S1', 'Sucursal') RETURNING id_sucursal;");
+        idSucursalAjena = await EscalarAsync<int>(
+            $"INSERT INTO sucursal (codigo, nombre) VALUES ('{prefijo}S2', 'Ajena') RETURNING id_sucursal;");
+
+        idDeposito = await CrearDepositoAsync("D1", idSucursal);
+        idDepositoSecundario = await CrearDepositoAsync("D2", idSucursal);
+        idDepositoAjeno = await CrearDepositoAsync("D3", idSucursalAjena);
+
+        await EjecutarAsync($"""
+            INSERT INTO usuario_sucursal (id_usuario, id_sucursal, es_predeterminada) VALUES
+                ({idUsuario}, {idSucursal}, TRUE),
+                ({idUsuarioAjeno}, {idSucursalAjena}, TRUE);
+            """);
+
+        var idCategoria = await EscalarAsync<int>(
+            $"INSERT INTO categoria (codigo, nombre) VALUES ('{prefijo}C', 'Categoria') RETURNING id_categoria;");
+
+        idProducto = await CrearProductoAsync("P1", idCategoria);
+        idOtroProducto = await CrearProductoAsync("P2", idCategoria);
+
+        idLista = await EscalarAsync<int>(
+            $"INSERT INTO lista_precios (codigo, nombre, activo) VALUES ('{prefijo}L', 'Lista', TRUE) RETURNING id_lista;");
+
+        idCliente = await EscalarAsync<int>($"""
+            INSERT INTO cliente (codigo, razon_social, id_lista)
+            VALUES ('{prefijo}CL', 'Comercio', {idLista})
+            RETURNING id_cliente;
+            """);
+
+        idDomicilio = await EscalarAsync<int>($"""
+            INSERT INTO domicilio_cliente (id_cliente, calle, numero, localidad, es_entrega)
+            VALUES ({idCliente}, 'Calle', '1', 'Localidad', TRUE)
+            RETURNING id_domicilio;
+            """);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (dataSource is null)
+        {
+            return;
+        }
+
+        await EjecutarAsync($"""
+            DELETE FROM reserva WHERE id_pedido IN (
+                SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
+            DELETE FROM pedido_renglon WHERE id_pedido IN (
+                SELECT id_pedido FROM pedido WHERE numero LIKE '{prefijo}%');
+            DELETE FROM pedido WHERE numero LIKE '{prefijo}%';
+            DELETE FROM domicilio_cliente WHERE id_cliente IN (
+                SELECT id_cliente FROM cliente WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM cliente WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM lista_precios WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM movimiento_inventario WHERE id_producto IN (
+                SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM existencia WHERE id_producto IN (
+                SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM presentacion WHERE sku LIKE '{prefijo}%';
+            DELETE FROM producto WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM categoria WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM usuario_sucursal WHERE id_usuario IN (
+                SELECT id_usuario FROM usuarios WHERE nombre_usuario LIKE '{prefijo}%');
+            DELETE FROM deposito WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM sucursal WHERE codigo LIKE '{prefijo}%';
+            DELETE FROM usuarios WHERE nombre_usuario LIKE '{prefijo}%';
+            DELETE FROM roles WHERE codigo LIKE '{prefijo}%';
+            """);
+
+        await dataSource.DisposeAsync();
+    }
+
+    // ------------------------------------------------------------- aprobar
+
+    [Fact]
+    public async Task AprobarReservaTodosLosRenglonesYDejaElPedidoAprobado()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(resultado.EsExito, resultado.Mensaje);
+        Assert.Equal(EstadosLogisticos.Aprobado, await EstadoAsync(idPedido));
+
+        var reserva = Assert.Single(resultado.Valor!.Reservas);
+        Assert.Equal(4m, reserva.CantidadBase);
+        Assert.Equal(EstadosReserva.Activa, reserva.Estado);
+        Assert.Null(reserva.VenceEn);
+
+        // Reservar no mueve mercadería: la existencia física queda igual.
+        Assert.Equal(100m, await LeerExistenciaAsync(idProducto));
+    }
+
+    /// <summary>
+    /// La cantidad reservada sale del factor congelado en la instantánea de
+    /// US016. Un pack de seis reserva seis unidades base, no una.
+    /// </summary>
+    [Fact]
+    public async Task LaReservaSeExpresaEnUnidadBaseUsandoElFactorDeLaInstantanea()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 3m, 6m));
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.True(resultado.EsExito, resultado.Mensaje);
+        Assert.Equal(18m, Assert.Single(resultado.Valor!.Reservas).CantidadBase);
+    }
+
+    /// <summary>
+    /// Dos renglones del mismo producto en modalidades distintas compiten por la
+    /// misma existencia. Comprobarlos por separado aprobaría un pedido que en
+    /// total no entra.
+    /// </summary>
+    [Fact]
+    public async Task DosRenglonesDelMismoProductoSeSumanContraLaMismaExistencia()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+
+        // Seis sueltas más un pack de seis son doce, y hay diez. Van como dos
+        // modalidades distintas porque el índice de US016 no admite el mismo
+        // producto dos veces en la misma: si fueran la misma, sería un renglón.
+        var idPedido = await CrearPedidoAsync(
+            (idProducto, 6m, 1m, null),
+            (idProducto, 1m, 6m, await CrearPresentacionAsync(idProducto, "PACK", 6m)));
+
+        var (resultado, faltantes) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.StockInsuficiente, resultado.Codigo);
+
+        var faltante = Assert.Single(faltantes);
+        Assert.Equal(12m, faltante.Requerido);
+        Assert.Equal(10m, faltante.Disponible);
+    }
+
+    [Fact]
+    public async Task SiFaltaUnSoloProductoNoSeReservaNinguno()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        await ExistenciaAsync(idOtroProducto, 1m);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 5m, 1m), (idOtroProducto, 5m, 1m));
+
+        var (resultado, faltantes) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(idOtroProducto, Assert.Single(faltantes).IdProducto);
+
+        // Ni siquiera el producto que sí alcanzaba quedó comprometido, y el
+        // pedido sigue ingresado.
+        Assert.Empty(await repositorio.ListarAsync(idPedido));
+        Assert.Equal(EstadosPedido.Ingresado, await EstadoAsync(idPedido));
+    }
+
+    [Fact]
+    public async Task LaReservaDescuentaLoDisponibleParaElPedidoSiguiente()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+
+        var primero = await CrearPedidoAsync((idProducto, 8m, 1m));
+        var segundo = await CrearPedidoAsync((idProducto, 5m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            primero, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        var (resultado, faltantes) = await logistica.AprobarAsync(
+            segundo, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(2m, Assert.Single(faltantes).Disponible);
+    }
+
+    // --------------------------------------------------------- concurrencia
+
+    /// <summary>
+    /// La razón de ser del bloqueo. Dos aprobaciones simultáneas sobre el último
+    /// stock: una reserva y la otra recibe un conflicto, y las reservas
+    /// confirmadas nunca superan la existencia física.
+    ///
+    /// Sin el <c>FOR UPDATE</c> sobre <c>existencia</c>, cada transacción vería la
+    /// disponibilidad anterior a la otra y las dos pasarían.
+    /// </summary>
+    [Fact]
+    public async Task DosAprobacionesSimultaneasSobreElUltimoStockNoSobrevenden()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 10m);
+
+        var primero = await CrearPedidoAsync((idProducto, 8m, 1m));
+        var segundo = await CrearPedidoAsync((idProducto, 8m, 1m));
+
+        var resultados = await Task.WhenAll(
+            logistica.AprobarAsync(primero, new SolicitudAprobacion(idDeposito), idUsuario),
+            logistica.AprobarAsync(segundo, new SolicitudAprobacion(idDeposito), idUsuario));
+
+        Assert.Equal(1, resultados.Count(r => r.Resultado.EsExito));
+        Assert.Equal(1, resultados.Count(r => !r.Resultado.EsExito));
+
+        var comprometido = await EscalarAsync<decimal>($"""
+            SELECT COALESCE(SUM(cantidad_base), 0) FROM reserva
+            WHERE id_producto = {idProducto} AND estado = 'ACTIVA';
+            """);
+
+        Assert.Equal(8m, comprometido);
+        Assert.True(comprometido <= 10m);
+    }
+
+    [Fact]
+    public async Task DosAprobacionesSimultaneasDelMismoPedidoAplicanUnaSola()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m));
+
+        var resultados = await Task.WhenAll(
+            logistica.AprobarAsync(idPedido, new SolicitudAprobacion(idDeposito), idUsuario),
+            logistica.AprobarAsync(idPedido, new SolicitudAprobacion(idDeposito), idUsuario));
+
+        Assert.Equal(1, resultados.Count(r => r.Resultado.EsExito));
+
+        // Una sola reserva: la condición de estado dentro del UPDATE impide que
+        // la segunda aprobación duplique el compromiso.
+        Assert.Single(await repositorio.ListarAsync(idPedido));
+    }
+
+    // ------------------------------------------------------------ rechazos
+
+    [Fact]
+    public async Task UnPedidoQueNoEstaIngresadoNoSeAprueba()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 1m, 1m));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.TransicionInvalida, resultado.Codigo);
+    }
+
+    [Fact]
+    public async Task UnDepositoDeOtraSucursalNoSirveParaPrepararElPedido()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 1m, 1m));
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDepositoAjeno), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.DepositoInvalido, resultado.Codigo);
+    }
+
+    [Fact]
+    public async Task UnDepositoInactivoNoAdmiteReservasNuevas()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 1m, 1m));
+        await EjecutarAsync($"UPDATE deposito SET activo = FALSE WHERE id_deposito = {idDeposito};");
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.DepositoInvalido, resultado.Codigo);
+    }
+
+    [Fact]
+    public async Task UnUsuarioFueraDeLaSucursalDelPedidoNoAprueba()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+        var idPedido = await CrearPedidoAsync((idProducto, 1m, 1m));
+
+        var (resultado, _) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuarioAjeno);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(ErroresLogistica.FueraDeAlcance, resultado.Codigo);
+    }
+
+    /// <summary>
+    /// La reserva pertenece a un depósito concreto: lo que hay en el secundario
+    /// no cubre un pedido que se prepara desde el principal. La historia lo dice
+    /// al revés -- si el stock está repartido hay que consolidarlo antes.
+    /// </summary>
+    [Fact]
+    public async Task ElStockDeOtroDepositoDeLaMismaSucursalNoAlcanzaParaAprobar()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m, idDepositoSecundario);
+        var idPedido = await CrearPedidoAsync((idProducto, 5m, 1m));
+
+        var (resultado, faltantes) = await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario);
+
+        Assert.False(resultado.EsExito);
+        Assert.Equal(0m, Assert.Single(faltantes).Disponible);
+    }
+
+    // ------------------------------------------------------------ auxiliares
+
+    private Task<int> CrearPedidoAsync(params (int IdProducto, decimal Cantidad, decimal Factor)[] renglones)
+    {
+        return CrearPedidoAsync(renglones
+            .Select(r => (r.IdProducto, r.Cantidad, r.Factor, (int?)null))
+            .ToArray());
+    }
+
+    private async Task<int> CrearPedidoAsync(
+        params (int IdProducto, decimal Cantidad, decimal Factor, int? IdPresentacion)[] renglones)
+    {
+        var numero = $"{prefijo}-{Guid.NewGuid():N}"[..24];
+
+        var idPedido = await EscalarAsync<int>($"""
+            INSERT INTO pedido (
+                numero, id_cliente, id_sucursal, id_lista, canal, estado, id_usuario_creador,
+                id_domicilio_entrega, moneda, total, fecha_confirmacion,
+                razon_social_cliente, domicilio_entrega)
+            VALUES (
+                '{numero}', {idCliente}, {idSucursal}, {idLista}, 'WEB_CORE', 'INGRESADO', {idUsuario},
+                {idDomicilio}, 'ARS', 100, NOW(), 'Comercio', 'Calle 1, Localidad')
+            RETURNING id_pedido;
+            """);
+
+        foreach (var (producto, cantidad, factor, presentacion) in renglones)
+        {
+            await EjecutarAsync($"""
+                INSERT INTO pedido_renglon (
+                    id_pedido, id_producto, id_presentacion, cantidad, precio_unitario, subtotal,
+                    factor_aplicado)
+                VALUES (
+                    {idPedido}, {producto},
+                    {presentacion?.ToString(CultureInfo.InvariantCulture) ?? "NULL"},
+                    {Texto(cantidad)}, 10, 10, {Texto(factor)});
+                """);
+        }
+
+        return idPedido;
+    }
+
+    private Task<int> CrearPresentacionAsync(int producto, string sufijo, decimal factor)
+    {
+        return EscalarAsync<int>($"""
+            INSERT INTO presentacion (
+                id_producto, sku, nombre, cantidad_contenida, id_unidad_contenida,
+                factor_base, habilitada_venta)
+            SELECT {producto}, '{prefijo}{sufijo}', 'Pack', {Texto(factor)}, u.id_unidad,
+                   {Texto(factor)}, TRUE
+            FROM unidad_medida u WHERE u.codigo = 'UNIDAD'
+            RETURNING id_presentacion;
+            """);
+    }
+
+    private Task ExistenciaAsync(int idProducto, decimal cantidad, int? deposito = null)
+    {
+        return EjecutarAsync($"""
+            INSERT INTO existencia (id_producto, id_deposito, cantidad)
+            VALUES ({idProducto}, {deposito ?? idDeposito}, {Texto(cantidad)})
+            ON CONFLICT (id_producto, id_deposito) DO UPDATE SET cantidad = EXCLUDED.cantidad;
+            """);
+    }
+
+    private Task<decimal> LeerExistenciaAsync(int producto)
+    {
+        return EscalarAsync<decimal>($"""
+            SELECT cantidad FROM existencia
+            WHERE id_producto = {producto} AND id_deposito = {idDeposito};
+            """);
+    }
+
+    private Task<string> EstadoAsync(int idPedido)
+    {
+        return EscalarAsync<string>($"SELECT estado FROM pedido WHERE id_pedido = {idPedido};");
+    }
+
+    private Task<int> CrearUsuarioAsync(string sufijo)
+    {
+        return EscalarAsync<int>($"""
+            WITH rol AS (
+                INSERT INTO roles (codigo, nombre) VALUES ('{prefijo}{sufijo}', 'Rol') RETURNING id_rol)
+            INSERT INTO usuarios (id_rol, email, nombre_usuario, password_hash)
+            SELECT rol.id_rol, '{prefijo.ToLowerInvariant()}{sufijo.ToLowerInvariant()}@prueba.local',
+                   '{prefijo}{sufijo}', 'x' FROM rol
+            RETURNING id_usuario;
+            """);
+    }
+
+    private Task<int> CrearDepositoAsync(string sufijo, int sucursal)
+    {
+        return EscalarAsync<int>($"""
+            INSERT INTO deposito (id_sucursal, codigo, nombre)
+            VALUES ({sucursal}, '{prefijo}{sufijo}', 'Deposito {sufijo}')
+            RETURNING id_deposito;
+            """);
+    }
+
+    private Task<int> CrearProductoAsync(string sufijo, int idCategoria)
+    {
+        return EscalarAsync<int>($"""
+            INSERT INTO producto (codigo, nombre, id_categoria, id_unidad_base, tipo_fisico, vendible, estado)
+            SELECT '{prefijo}{sufijo}', 'Producto {sufijo}', {idCategoria}, u.id_unidad,
+                   'SIMPLE', TRUE, 'ACTIVO'
+            FROM unidad_medida u WHERE u.codigo = 'UNIDAD'
+            RETURNING id_producto;
+            """);
+    }
+
+    private static string Texto(decimal valor)
+    {
+        return valor.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private async Task<T> EscalarAsync<T>(string sql)
+    {
+        await using var comando = dataSource!.CreateCommand(sql);
+        return (T)(await comando.ExecuteScalarAsync())!;
+    }
+
+    private async Task EjecutarAsync(string sql)
+    {
+        await using var comando = dataSource!.CreateCommand(sql);
+        await comando.ExecuteNonQueryAsync();
+    }
+}
