@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { login, logout, logoutAll, restoreSession } from './authClient.js'
 import { cartera } from './carteraClient.js'
+import TomaPedido from './TomaPedido.jsx'
 import './App.css'
 
 function App() {
@@ -13,8 +14,13 @@ function App() {
   const [clientes, setClientes] = useState(null)
   const [errorCartera, setErrorCartera] = useState('')
 
+  // Comercio y sucursal que se está atendiendo. Nulo mientras el vendedor no
+  // eligió ninguno: la cartera sola no dice a quién le está vendiendo ahora.
+  const [visita, setVisita] = useState(null)
+
   const cargarCartera = useCallback(async (usuario) => {
     setClientes(null)
+    setVisita(null)
     setErrorCartera('')
 
     if (!usuario) {
@@ -138,12 +144,45 @@ function App() {
                       ? 'Sin sucursales en común: no podés operar para este comercio.'
                       : cliente.sucursales.map((sucursal) => sucursal.nombreSucursal).join(' · ')}
                   </div>
+                  {cliente.sucursales.length > 0 && (
+                    <div className="actions">
+                      {cliente.sucursales.map((sucursal) => (
+                        <button
+                          key={sucursal.idSucursal}
+                          type="button"
+                          className={
+                            visita?.cliente.idCliente === cliente.idCliente &&
+                            visita?.idSucursal === sucursal.idSucursal
+                              ? undefined
+                              : 'quiet-action'
+                          }
+                          onClick={() =>
+                            setVisita({ cliente, idSucursal: sucursal.idSucursal })
+                          }
+                        >
+                          Atender en {sucursal.nombreSucursal}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
           )}
 
-          <p className="status">La carga de pedidos llega con la próxima entrega.</p>
+          {/*
+            La clave incluye comercio y sucursal: cambiar de visita arranca un
+            carrito nuevo en lugar de arrastrar el estado del anterior. El
+            borrador del comercio anterior queda en el servidor y se retoma al
+            volver.
+          */}
+          {visita && (
+            <TomaPedido
+              key={`${visita.cliente.idCliente}:${visita.idSucursal}`}
+              cliente={visita.cliente}
+              idSucursal={visita.idSucursal}
+            />
+          )}
 
           <div className="actions">
             <button type="button" onClick={() => endSession(false)} disabled={submitting}>

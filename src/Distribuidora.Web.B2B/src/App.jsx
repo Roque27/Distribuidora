@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { login, logout, logoutAll, restoreSession } from './authClient.js'
 import { cartera, contexto, registrar } from './portalClient.js'
+import Comercio from './Comercio.jsx'
 import './App.css'
 
 const REGISTRO_VACIO = {
@@ -309,9 +310,13 @@ function App() {
                       </option>
                     ))}
                   </select>
-                  <p className="status">
-                    El catálogo y los pedidos de esta sucursal llegan con la próxima entrega.
-                  </p>
+                  {idSucursal && (
+                    <Comercio
+                      key={idSucursal}
+                      idSucursal={idSucursal}
+                      puedeComprar={comercio.clienteActivo}
+                    />
+                  )}
                 </>
               )}
             </>

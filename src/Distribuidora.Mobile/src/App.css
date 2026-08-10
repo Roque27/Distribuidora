@@ -145,6 +145,45 @@ dt {
   font-size: 14px;
 }
 
+.form-success {
+  margin: 6px 0 0;
+  color: #1f6f43;
+  font-size: 14px;
+}
+
+/*
+ * Catálogo y pedido. En el teléfono cada modalidad va apilada y no en fila: en
+ * una pantalla angosta, precio, cantidad y botón en la misma línea se aprietan
+ * hasta que el botón deja de poder tocarse.
+ */
+.catalogo,
+.modalidades,
+.renglones {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.catalogo > li {
+  padding-block: 12px;
+  border-top: 1px solid rgb(0 0 0 / 12%);
+  display: grid;
+  gap: 4px;
+}
+
+.modalidades > li,
+.renglones > li {
+  display: grid;
+  gap: 6px;
+}
+
+.modalidades button,
+.renglones button {
+  padding-block: 10px;
+}
+
 .workspace {
   display: grid;
   gap: 26px;

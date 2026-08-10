@@ -47,6 +47,16 @@ export const pedidos = {
   buscar: (filtros) => pedir(`${base}${consulta(filtros)}`),
 
   /**
+   * Catálogo cotizable: solo lo que ese comercio puede comprar en esa sucursal,
+   * con el precio vigente y una señal booleana de stock. No es el catálogo de
+   * productos: ese incluye lo que no tiene precio y lo que la sucursal no
+   * comercializa, y ofrecerlo en la toma es prometer algo que después se rechaza.
+   *
+   * La lista de precios no es un parámetro: sale del cliente.
+   */
+  catalogo: (filtros) => pedir(`${base}/catalogo${consulta(filtros)}`),
+
+  /**
    * Un borrador viene recotizado con los precios de ahora; un pedido confirmado,
    * tal cual quedó. Por eso el total de un borrador puede cambiar entre que se
    * abre y que se confirma.

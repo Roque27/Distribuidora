@@ -147,6 +147,50 @@ dt {
   font-size: 14px;
 }
 
+.form-success {
+  margin: 6px 0 0;
+  color: #1f6f43;
+  font-size: 14px;
+}
+
+/*
+ * Catálogo y carrito. Las listas van sin viñeta y en filas: cada renglón es una
+ * línea de compra, no un ítem de prosa.
+ */
+.catalogo,
+.modalidades,
+.renglones {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.catalogo > li {
+  padding-block: 12px;
+  border-top: 1px solid rgb(0 0 0 / 12%);
+  display: grid;
+  gap: 4px;
+}
+
+.modalidades > li,
+.renglones > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.modalidades input[type='number'] {
+  width: 110px;
+}
+
+.modalidades button,
+.renglones button {
+  padding-block: 6px;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: 1.2fr 1fr auto;

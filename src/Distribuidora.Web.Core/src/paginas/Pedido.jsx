@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { catalogo } from '../catalogoClient.js'
 import { clientes, formatearDomicilio } from '../clientesClient.js'
 import {
   claseEstado,
@@ -262,25 +261,50 @@ function Entrega({ pedido, enviando, operar }) {
  * Agregar un renglón informa qué y cuánto. El precio no viaja: lo resuelve la
  * cotización del servidor contra la lista del cliente y la sucursal del pedido.
  */
+/**
+ * Alta de renglón desde el catálogo cotizable.
+ *
+ * Ofrece únicamente lo que ese comercio puede comprar en esa sucursal: con
+ * precio vigente, dentro del surtido y con la modalidad habilitada. El catálogo
+ * de productos mostraba además lo que no se podía pedir, y el usuario se enteraba
+ * al fallar el alta.
+ */
 function AltaRenglon({ pedido, enviando, operar }) {
   const [busqueda, setBusqueda] = useState('')
-  const [idProducto, setIdProducto] = useState('')
-  const [modalidad, setModalidad] = useState('')
+  const [seleccion, setSeleccion] = useState('')
   const [cantidad, setCantidad] = useState('1')
 
   const encontrados = useRecurso(
-    () => catalogo.productos.buscar({ texto: busqueda, vendible: true, estado: 'ACTIVO', tamano: 25 }),
-    [busqueda],
+    () =>
+      pedidos.catalogo({
+        idCliente: pedido.idCliente,
+        idSucursal: pedido.idSucursal,
+        texto: busqueda,
+        tamano: 25,
+      }),
+    [pedido.idCliente, pedido.idSucursal, busqueda],
   )
 
-  const producto = (encontrados.datos?.elementos ?? []).find(
-    (candidato) => String(candidato.idProducto) === idProducto,
+  // Producto y modalidad viajan juntos en el valor del select: elegir "pack x6"
+  // ya dice de qué producto es, y separarlos obligaría a encadenar dos consultas
+  // para volver a saberlo.
+  const opciones = (encontrados.datos?.productos ?? []).flatMap((producto) =>
+    producto.modalidades.map((modalidad) => ({
+      clave: `${producto.idProducto}:${modalidad.idPresentacion ?? GRANEL}`,
+      idProducto: producto.idProducto,
+      idPresentacion: modalidad.idPresentacion,
+      esGranel: modalidad.esGranel,
+      cantidadMinima: modalidad.cantidadMinima,
+      incremento: modalidad.incremento,
+      hayStock: modalidad.hayStock,
+      precio: modalidad.precio,
+      etiqueta: modalidad.esGranel
+        ? `${producto.codigo} · ${producto.nombre} · granel por ${modalidad.unidad?.toLowerCase() ?? 'unidad base'}`
+        : `${producto.codigo} · ${producto.nombre} · ${modalidad.nombre}`,
+    })),
   )
 
-  const presentaciones = useRecurso(
-    () => (idProducto ? catalogo.productos.presentaciones(idProducto) : Promise.resolve([])),
-    [idProducto],
-  )
+  const elegida = opciones.find((opcion) => opcion.clave === seleccion)
 
   return (
     <form
@@ -290,8 +314,8 @@ function AltaRenglon({ pedido, enviando, operar }) {
         const agregado = await operar(
           () =>
             pedidos.guardarRenglon(pedido.idPedido, {
-              idProducto: Number(idProducto),
-              idPresentacion: modalidad === GRANEL ? null : Number(modalidad),
+              idProducto: elegida.idProducto,
+              idPresentacion: elegida.idPresentacion,
               cantidad: Number(cantidad),
             }),
           'Renglón agregado.',
@@ -312,24 +336,6 @@ function AltaRenglon({ pedido, enviando, operar }) {
             placeholder="Nombre o código"
           />
         </Campo>
-        <Campo etiqueta="Producto" id="re-producto">
-          <select
-            id="re-producto"
-            value={idProducto}
-            onChange={(e) => {
-              setIdProducto(e.target.value)
-              setModalidad('')
-            }}
-            required
-          >
-            <option value="">Elegir</option>
-            {(encontrados.datos?.elementos ?? []).map((candidato) => (
-              <option key={candidato.idProducto} value={candidato.idProducto}>
-                {candidato.codigo} · {candidato.nombre}
-              </option>
-            ))}
-          </select>
-        </Campo>
         <Campo
           etiqueta="Modalidad"
           id="re-modalidad"
@@ -337,27 +343,25 @@ function AltaRenglon({ pedido, enviando, operar }) {
         >
           <select
             id="re-modalidad"
-            value={modalidad}
-            onChange={(e) => setModalidad(e.target.value)}
-            disabled={!idProducto || presentaciones.cargando}
+            value={seleccion}
+            onChange={(e) => setSeleccion(e.target.value)}
+            disabled={encontrados.cargando}
             required
           >
             <option value="">Elegir</option>
-            {producto?.ventaGranel && <option value={GRANEL}>Granel por unidad base</option>}
-            {(presentaciones.datos ?? [])
-              .filter((p) => p.activo && p.habilitadaVenta)
-              .map((presentacion) => (
-                <option key={presentacion.idPresentacion} value={presentacion.idPresentacion}>
-                  {presentacion.sku} · {presentacion.nombre}
-                </option>
-              ))}
+            {opciones.map((opcion) => (
+              <option key={opcion.clave} value={opcion.clave}>
+                {opcion.etiqueta} · {formatearImporte(opcion.precio)}
+                {opcion.hayStock ? '' : ' · sin stock'}
+              </option>
+            ))}
           </select>
         </Campo>
         <Campo
           etiqueta="Cantidad"
           id="re-cantidad"
           ayuda={
-            modalidad === GRANEL
+            elegida?.esGranel
               ? 'Respeta el mínimo y el incremento del producto; una cantidad fuera se rechaza.'
               : 'Una presentación se vende por unidades enteras.'
           }
@@ -365,8 +369,8 @@ function AltaRenglon({ pedido, enviando, operar }) {
           <input
             id="re-cantidad"
             type="number"
-            min="0"
-            step={modalidad === GRANEL ? '0.001' : '1'}
+            min={elegida?.esGranel ? (elegida.cantidadMinima ?? 0) : 1}
+            step={elegida?.esGranel ? (elegida.incremento ?? 0.001) : 1}
             value={cantidad}
             onChange={(e) => setCantidad(e.target.value)}
             required
@@ -374,10 +378,20 @@ function AltaRenglon({ pedido, enviando, operar }) {
         </Campo>
       </div>
 
-      <Mensaje error={encontrados.error || presentaciones.error} />
+      {/*
+        Sin stock no impide pedir: la señal informa, y reservar es US017. Se
+        muestra para que quien toma el pedido pueda avisarlo en el momento.
+      */}
+      {elegida && !elegida.hayStock && (
+        <p className="ayuda">
+          No hay stock de esta modalidad en la sucursal. El pedido se puede cargar igual.
+        </p>
+      )}
+
+      <Mensaje error={encontrados.error} />
 
       <div className="acciones-formulario">
-        <button type="submit" disabled={enviando || !idProducto || !modalidad}>
+        <button type="submit" disabled={enviando || !elegida}>
           Agregar
         </button>
       </div>
