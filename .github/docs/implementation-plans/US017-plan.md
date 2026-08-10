@@ -234,7 +234,9 @@ Primera entrega:
 - [x] `V020` y la fórmula de disponibilidad compartida.
 - [x] Egreso, transferencia y ajuste de US012 respetando la disponibilidad.
       9 casos contra PostgreSQL.
-- [ ] Aprobación con reserva, bloqueo, atomicidad e idempotencia.
+- [x] Aprobación con reserva, bloqueo, atomicidad e idempotencia. `V021` abre el
+      ciclo logístico del pedido. 12 casos contra PostgreSQL, entre ellos dos
+      aprobaciones simultáneas sobre el último stock.
 - [ ] Cancelación con liberación.
 - [ ] Despacho con egresos atómicos.
 - [ ] Pruebas de disponibilidad, concurrencia y transiciones.
@@ -265,13 +267,34 @@ Tercera entrega:
   código, pero costó una prueba mal escrita: el servicio calcula el delta contra
   el saldo teórico, así que pasarle un número negativo significa "conté menos que
   cero" y da existencia negativa, no una baja.
+- **La ampliación de estados se adelantó a la primera entrega.** El plan la había
+  puesto con la propuesta, pero la aprobación necesita `APROBADO`: la numeración
+  quedó `V021` para los estados y la propuesta pasa a `V022`. Los estados de la
+  propuesta se agregan igual desde ahora porque la restricción es una sola
+  sentencia que enumera valores, y partirla obligaría a reescribirla dos veces.
+- **`estado` era `VARCHAR(15)` y no entraban los nombres nuevos.** Truncarlos
+  habría sido elegir la abreviatura por el tipo de dato en lugar de por lo que el
+  estado significa; se ensanchó la columna.
+- **La restricción de cancelación de V018 nombraba solo a `CANCELADO`.** Con los
+  dos finales nuevos, un pedido cancelado por ajuste o por falta de stock podía
+  quedar sin decir quién ni cuándo. Se amplió.
+- **La transición de estado tiene que ir antes de insertar las reservas.**
+  Insertando primero, la segunda de dos aprobaciones simultáneas del mismo pedido
+  chocaba contra el índice único de reservas activas y moría con una violación de
+  clave en lugar de un rechazo con motivo. Lo encontró la prueba.
 
 ## Punto de retomada
 
-**Pasos 1 y 2 terminados**: `V020` aplicada y la disponibilidad respetada por el
-egreso, la transferencia y el ajuste de US012. 448 pruebas en verde contra
-PostgreSQL, estables sobre tres corridas.
+**Pasos 1 a 3 terminados**: `V020` y `V021` aplicadas, la disponibilidad
+respetada por el egreso, la transferencia y el ajuste de US012, y la aprobación
+reservando con bloqueo de `existencia`. 467 pruebas en verde contra PostgreSQL.
 
-Sigue el **paso 3**: la aprobación con reserva, bloqueo de `existencia`,
-atomicidad e idempotencia de D005. La fórmula que necesita ya está en
-`Disponibilidad.ReservadoSql`.
+Siguen los **pasos 4 y 5**, que cierran la primera entrega:
+
+- Cancelación de un pedido aprobado, en preparación o preparado, liberando sus
+  reservas sin mover existencia.
+- Despacho: marcar las reservas `CONSUMIDA` y egresar en la misma transacción con
+  `IAplicadorMovimientos.AplicarEnTransaccionAsync`. El orden importa y ya está
+  previsto en el aplicador de US012: la reserva se consume antes de egresar, así
+  que para cuando el inventario mira lo comprometido esa reserva ya no está.
+  `UnaReservaConsumidaTampocoCompromete` fija ese contrato.
