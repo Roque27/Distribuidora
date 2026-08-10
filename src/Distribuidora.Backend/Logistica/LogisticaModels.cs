@@ -10,6 +10,13 @@ public static class ErroresLogistica
     public const string DatosInvalidos = "datos_invalidos";
 
     /// <summary>
+    /// La composición física del depósito no alcanza para separar el pedido, ni
+    /// abriendo. Es distinto de que falte stock: la mercadería puede estar y no
+    /// poder separarse en la forma pedida.
+    /// </summary>
+    public const string ComposicionInsuficiente = "composicion_insuficiente";
+
+    /// <summary>
     /// No alcanza lo disponible para reservar el pedido entero. En esta entrega
     /// la aprobación se rechaza y devuelve el detalle; la propuesta reducida que
     /// la historia pide sobre ese mismo detalle llega con la segunda entrega.

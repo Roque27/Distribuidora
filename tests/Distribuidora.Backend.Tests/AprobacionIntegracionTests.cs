@@ -128,7 +128,15 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             DELETE FROM lista_precios WHERE codigo LIKE '{prefijo}%';
             DELETE FROM movimiento_inventario WHERE id_producto IN (
                 SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM existencia_empaque WHERE id_producto IN (
+                SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM contenedor_granel WHERE id_producto IN (
+                SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
             DELETE FROM existencia WHERE id_producto IN (
+                SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
+            DELETE FROM composicion_presentacion WHERE id_presentacion_padre IN (
+                SELECT id_presentacion FROM presentacion WHERE sku LIKE '{prefijo}%');
+            DELETE FROM existencia_empaque WHERE id_producto IN (
                 SELECT id_producto FROM producto WHERE codigo LIKE '{prefijo}%');
             DELETE FROM presentacion WHERE sku LIKE '{prefijo}%';
             DELETE FROM producto WHERE codigo LIKE '{prefijo}%';
@@ -551,6 +559,115 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         Assert.Equal(ErroresLogistica.TransicionInvalida, resultado.Codigo);
     }
 
+    // ------------------------------------------------- separacion fisica
+
+    /// <summary>
+    /// El caso que fallaba antes de la preparación física: un pedido de unidades
+    /// sueltas sobre un depósito que solo tiene cajas cerradas. La preparación
+    /// abre en cascada y el despacho pasa.
+    /// </summary>
+    [Fact]
+    public async Task PrepararAbreEnCascadaYDejaElPedidoDespachable()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var (unidad, _, caja) = await CrearCadenaEmpaquesAsync();
+        await ExistenciaEmpaquetadaAsync(caja, cerrados: 2m, baseTotal: 400m);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 3m, 1m, unidad));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        var preparacion = await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario);
+        Assert.True(preparacion.EsExito, preparacion.Mensaje);
+
+        // Se abrió una caja y un blíster. La preparación **abre, no consume**:
+        // las diez unidades del blíster quedan sueltas y las tres del pedido
+        // salen recién al despachar.
+        Assert.Equal(10m, await EmpaqueAsync(unidad, "SUELTO"));
+        Assert.Equal(1m, await EmpaqueAsync(caja, "CERRADO"));
+
+        // Abrir no crea ni destruye mercadería.
+        Assert.Equal(400m, await LeerExistenciaAsync(idProducto));
+
+        var despacho = await logistica.DespacharAsync(idPedido, idUsuario);
+
+        Assert.True(despacho.EsExito, despacho.Mensaje);
+        Assert.Equal(397m, await LeerExistenciaAsync(idProducto));
+        Assert.Equal(7m, await EmpaqueAsync(unidad, "SUELTO"));
+    }
+
+    [Fact]
+    public async Task PrepararNoAbreNadaSiYaHayLoSueltoNecesario()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var (unidad, _, caja) = await CrearCadenaEmpaquesAsync();
+        await ExistenciaEmpaquetadaAsync(caja, cerrados: 1m, baseTotal: 210m);
+        await EjecutarAsync($"""
+            INSERT INTO existencia_empaque (id_producto, id_deposito, id_presentacion, estado, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {unidad}, 'SUELTO', 10);
+            """);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 4m, 1m, unidad));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+        Assert.True((await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        // La caja quedó intacta: abrir es irreversible y no hacía falta. Las diez
+        // sueltas siguen ahí porque preparar no consume.
+        Assert.Equal(1m, await EmpaqueAsync(caja, "CERRADO"));
+        Assert.Equal(10m, await EmpaqueAsync(unidad, "SUELTO"));
+    }
+
+    [Fact]
+    public async Task SiNoSePuedeSepararNoQuedaNingunEmpaqueAbierto()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        var (unidad, blister, caja) = await CrearCadenaEmpaquesAsync();
+
+        // Un solo blíster: diez unidades sueltas como mucho.
+        await EjecutarAsync($"""
+            INSERT INTO existencia (id_producto, id_deposito, cantidad)
+            VALUES ({idProducto}, {idDeposito}, 10)
+            ON CONFLICT (id_producto, id_deposito) DO UPDATE SET cantidad = 10;
+            INSERT INTO existencia_empaque (id_producto, id_deposito, id_presentacion, estado, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {blister}, 'CERRADO', 1);
+            """);
+
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m, unidad));
+
+        Assert.True((await logistica.AprobarAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        Assert.True((await logistica.IniciarPreparacionAsync(idPedido, idUsuario)).EsExito);
+
+        // Se pide una caja entera, que no existe.
+        await EjecutarAsync($"UPDATE pedido_renglon SET cantidad = 1, id_presentacion = {caja} WHERE id_pedido = {idPedido};");
+
+        var preparacion = await logistica.ConfirmarPreparacionAsync(idPedido, idUsuario);
+
+        Assert.False(preparacion.EsExito);
+        Assert.Equal(ErroresLogistica.ComposicionInsuficiente, preparacion.Codigo);
+
+        // Ni una apertura ni la transición: el blíster sigue cerrado.
+        Assert.Equal(1m, await EmpaqueAsync(blister, "CERRADO"));
+        Assert.Equal(EstadosLogisticos.EnPreparacion, await EstadoAsync(idPedido));
+    }
+
     // --------------------------------------------------------- cancelacion
 
     [Fact]
@@ -697,14 +814,57 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         return idPedido;
     }
 
-    private Task<int> CrearPresentacionAsync(int producto, string sufijo, decimal factor)
+    /// <summary>
+    /// Convierte el producto de prueba en uno empaquetado con la misma cadena que
+    /// el de demostración: unidad, blíster de diez, caja de veinte blísteres.
+    /// </summary>
+    private async Task<(int Unidad, int Blister, int Caja)> CrearCadenaEmpaquesAsync()
+    {
+        await EjecutarAsync(
+            $"UPDATE producto SET tipo_fisico = 'UNITARIO_EMPAQUETADO' WHERE id_producto = {idProducto};");
+
+        var unidad = await CrearPresentacionAsync(idProducto, "UN", 1m, esBase: true);
+        var blister = await CrearPresentacionAsync(idProducto, "B10", 10m);
+        var caja = await CrearPresentacionAsync(idProducto, "C200", 200m);
+
+        await EjecutarAsync($"""
+            INSERT INTO composicion_presentacion (id_presentacion_padre, id_presentacion_hija, cantidad)
+            VALUES ({blister}, {unidad}, 10), ({caja}, {blister}, 20);
+            """);
+
+        return (unidad, blister, caja);
+    }
+
+    private Task ExistenciaEmpaquetadaAsync(int idCaja, decimal cerrados, decimal baseTotal)
+    {
+        return EjecutarAsync($"""
+            INSERT INTO existencia (id_producto, id_deposito, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {Texto(baseTotal)})
+            ON CONFLICT (id_producto, id_deposito) DO UPDATE SET cantidad = EXCLUDED.cantidad;
+            INSERT INTO existencia_empaque (id_producto, id_deposito, id_presentacion, estado, cantidad)
+            VALUES ({idProducto}, {idDeposito}, {idCaja}, 'CERRADO', {Texto(cerrados)});
+            """);
+    }
+
+    private Task<decimal> EmpaqueAsync(int idPresentacion, string estado)
+    {
+        return EscalarAsync<decimal>($"""
+            SELECT COALESCE((
+                SELECT cantidad FROM existencia_empaque
+                WHERE id_producto = {idProducto} AND id_deposito = {idDeposito}
+                  AND id_presentacion = {idPresentacion} AND estado = '{estado}'), 0);
+            """);
+    }
+
+    private Task<int> CrearPresentacionAsync(
+        int producto, string sufijo, decimal factor, bool esBase = false)
     {
         return EscalarAsync<int>($"""
             INSERT INTO presentacion (
                 id_producto, sku, nombre, cantidad_contenida, id_unidad_contenida,
-                factor_base, habilitada_venta)
-            SELECT {producto}, '{prefijo}{sufijo}', 'Pack', {Texto(factor)}, u.id_unidad,
-                   {Texto(factor)}, TRUE
+                factor_base, habilitada_venta, es_base)
+            SELECT {producto}, '{prefijo}{sufijo}', 'Empaque {sufijo}', {Texto(factor)}, u.id_unidad,
+                   {Texto(factor)}, TRUE, {(esBase ? "TRUE" : "FALSE")}
             FROM unidad_medida u WHERE u.codigo = 'UNIDAD'
             RETURNING id_presentacion;
             """);

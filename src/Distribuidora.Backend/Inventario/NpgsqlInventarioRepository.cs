@@ -38,6 +38,25 @@ public interface IAplicadorMovimientos
         SolicitudMovimiento solicitud,
         EfectoComposicion efecto,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Abre empaques dentro de una transacción ajena.
+    ///
+    /// La preparación de US017 abre varios empaques en cascada y tiene que poder
+    /// deshacerlos todos si un renglón posterior no se puede separar: abrir es
+    /// irreversible, así que una preparación a medias dejaría cajas rotas para un
+    /// pedido que nunca salió.
+    /// </summary>
+    Task<ResultadoRegistro> AbrirEmpaqueEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        int idPresentacionPadre,
+        decimal cantidadPadre,
+        int idPresentacionHija,
+        decimal cantidadHijaPorPadre,
+        bool hijaEsBase,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IInventarioRepository
@@ -190,13 +209,66 @@ public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicad
             return (estado, null);
         }
 
+        var apertura = await AbrirEmpaqueEnComposicionAsync(
+            connection, transaction, solicitud, idPresentacionPadre, cantidadPadre,
+            idPresentacionHija, cantidadHijaPorPadre, hijaEsBase, cancellationToken);
+
+        if (apertura != ResultadoRegistro.Confirmado)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return (apertura, null);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return (ResultadoRegistro.Confirmado, movimiento);
+    }
+
+    public async Task<ResultadoRegistro> AbrirEmpaqueEnTransaccionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        int idPresentacionPadre,
+        decimal cantidadPadre,
+        int idPresentacionHija,
+        decimal cantidadHijaPorPadre,
+        bool hijaEsBase,
+        CancellationToken cancellationToken = default)
+    {
+        // El movimiento de apertura se registra igual que en el camino propio:
+        // la cantidad base no cambia, pero la trazabilidad de por qué la
+        // composición del depósito es distinta sí importa.
+        var (estado, _) = await AplicarAsync(
+            connection, transaction, solicitud, EfectoComposicion.Ninguno, cancellationToken);
+
+        return estado != ResultadoRegistro.Confirmado
+            ? estado
+            : await AbrirEmpaqueEnComposicionAsync(
+                connection, transaction, solicitud, idPresentacionPadre, cantidadPadre,
+                idPresentacionHija, cantidadHijaPorPadre, hijaEsBase, cancellationToken);
+    }
+
+    /// <summary>
+    /// Consume el padre cerrado y entrega sus hijos. Una caja abierta deja de
+    /// existir como caja: se convierte en lo que contenía.
+    /// </summary>
+    private static async Task<ResultadoRegistro> AbrirEmpaqueEnComposicionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        SolicitudMovimiento solicitud,
+        int idPresentacionPadre,
+        decimal cantidadPadre,
+        int idPresentacionHija,
+        decimal cantidadHijaPorPadre,
+        bool hijaEsBase,
+        CancellationToken cancellationToken)
+    {
         var consumido = await AjustarEmpaqueAsync(
             connection, transaction, solicitud, idPresentacionPadre,
             EstadosEmpaque.Cerrado, -cantidadPadre, cancellationToken);
+
         if (!consumido)
         {
-            await transaction.RollbackAsync(cancellationToken);
-            return (ResultadoRegistro.ComposicionInsuficiente, null);
+            return ResultadoRegistro.ComposicionInsuficiente;
         }
 
         await AjustarEmpaqueAsync(
@@ -205,8 +277,7 @@ public sealed class NpgsqlInventarioRepository : IInventarioRepository, IAplicad
             cantidadPadre * cantidadHijaPorPadre,
             cancellationToken);
 
-        await transaction.CommitAsync(cancellationToken);
-        return (ResultadoRegistro.Confirmado, movimiento);
+        return ResultadoRegistro.Confirmado;
     }
 
     public async Task<(ResultadoRegistro Estado, ResultadoMovimiento? Movimiento)> AbrirContenedorAsync(

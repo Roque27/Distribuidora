@@ -59,6 +59,20 @@ public interface IReservaRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Confirma la preparación separando físicamente cada renglón: abre en
+    /// cascada los empaques mínimos necesarios para que el depósito quede con la
+    /// mercadería en la forma que el despacho necesita.
+    ///
+    /// O se separa el pedido entero o no se abre nada. Abrir es irreversible, así
+    /// que una preparación a medias dejaría cajas rotas para un pedido que nunca
+    /// salió.
+    /// </summary>
+    Task<(AltaLogistica Estado, IReadOnlyList<Apertura> Aperturas)> PrepararAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Cancela un pedido del ciclo logístico y libera sus reservas activas. La
     /// existencia física no cambia: liberar es dejar de prometer, no devolver.
     /// </summary>
@@ -351,6 +365,259 @@ public sealed class NpgsqlReservaRepository : IReservaRepository
         return await command.ExecuteNonQueryAsync(cancellationToken) == 0
             ? AltaLogistica.EstadoInvalido
             : AltaLogistica.Confirmada;
+    }
+
+    public async Task<(AltaLogistica Estado, IReadOnlyList<Apertura> Aperturas)> PrepararAsync(
+        int idPedido,
+        int idUsuario,
+        CancellationToken cancellationToken = default)
+    {
+        var sinAperturas = Array.Empty<Apertura>();
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        int idDeposito;
+        await using (var transicion = connection.CreateCommand())
+        {
+            transicion.Transaction = transaction;
+            transicion.CommandText = """
+                UPDATE pedido
+                SET estado = 'PREPARADO',
+                    fecha_preparacion = NOW(),
+                    id_usuario_prepara = @idUsuario
+                WHERE id_pedido = @idPedido AND estado = 'EN_PREPARACION'
+                RETURNING id_deposito_preparacion;
+                """;
+            transicion.Parameters.AddWithValue("idPedido", idPedido);
+            transicion.Parameters.AddWithValue("idUsuario", idUsuario);
+
+            if (await transicion.ExecuteScalarAsync(cancellationToken) is not int deposito)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return (AltaLogistica.EstadoInvalido, sinAperturas);
+            }
+
+            idDeposito = deposito;
+        }
+
+        var renglones = await LeerRenglonesAsync(connection, transaction, idPedido, cancellationToken);
+        var ejecutadas = new List<Apertura>();
+
+        // Los productos se resuelven de a uno, pero la disponibilidad se lleva por
+        // producto a lo largo de todos sus renglones: lo que sobra al abrir para
+        // el primero alcanza para el segundo, y así no se abren dos cajas donde
+        // alcanzaba una.
+        foreach (var grupo in renglones.GroupBy(r => r.IdProducto))
+        {
+            var cadena = await LeerCadenaAsync(
+                connection, transaction, grupo.Key, cancellationToken);
+
+            // Un producto sin cadena de empaques no se separa: es simple o es
+            // granel. El granel abre contenedores y no empaques, y llega después.
+            if (cadena.Count == 0)
+            {
+                continue;
+            }
+
+            var disponible = await LeerComposicionAsync(
+                connection, transaction, grupo.Key, idDeposito, cadena, cancellationToken);
+
+            foreach (var renglon in grupo)
+            {
+                // Sin presentación es granel dentro de un producto que además
+                // tiene empaques: no lo resuelve esta pasada.
+                if (renglon.IdPresentacion is not { } idPresentacion)
+                {
+                    continue;
+                }
+
+                var plan = ResolutorSeparacion.Resolver(
+                    cadena, disponible, idPresentacion, renglon.Cantidad);
+
+                if (!plan.EsPosible)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return (AltaLogistica.ComposicionInsuficiente, sinAperturas);
+                }
+
+                foreach (var apertura in plan.Aperturas)
+                {
+                    var estado = await aplicador.AbrirEmpaqueEnTransaccionAsync(
+                        connection,
+                        transaction,
+                        SolicitudApertura(grupo.Key, idDeposito, apertura, cadena, idUsuario, idPedido),
+                        apertura.IdPresentacionPadre,
+                        apertura.CantidadPadre,
+                        apertura.IdPresentacionHija,
+                        apertura.CantidadHijaPorPadre,
+                        apertura.HijaEsBase,
+                        cancellationToken);
+
+                    if (estado != ResultadoRegistro.Confirmado)
+                    {
+                        // Abrir es irreversible, así que una preparación a medias
+                        // dejaría cajas rotas para un pedido que nunca salió.
+                        await transaction.RollbackAsync(cancellationToken);
+                        return (AltaLogistica.ComposicionInsuficiente, sinAperturas);
+                    }
+
+                    ejecutadas.Add(apertura);
+                }
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return (AltaLogistica.Confirmada, ejecutadas);
+    }
+
+    /// <summary>
+    /// El movimiento que deja rastro de la apertura. La cantidad base no cambia
+    /// -- abrir no crea ni destruye mercadería -- pero sin el movimiento nadie
+    /// puede explicar después por qué la composición del depósito es distinta.
+    /// </summary>
+    private static SolicitudMovimiento SolicitudApertura(
+        int idProducto,
+        int idDeposito,
+        Apertura apertura,
+        IReadOnlyDictionary<int, NivelEmpaque> cadena,
+        int idUsuario,
+        int idPedido)
+    {
+        var factor = cadena[apertura.IdPresentacionPadre].FactorBase;
+
+        return new SolicitudMovimiento(
+            idProducto,
+            idDeposito,
+            TiposMovimiento.Apertura,
+            apertura.CantidadPadre * factor,
+            apertura.IdPresentacionPadre,
+            apertura.CantidadPadre,
+            factor,
+            null,
+            "Apertura automática durante la preparación",
+            "PEDIDO",
+            idPedido.ToString(),
+            DateTimeOffset.UtcNow,
+            idUsuario);
+    }
+
+    private static async Task<IReadOnlyList<(int IdProducto, int? IdPresentacion, decimal Cantidad)>>
+        LeerRenglonesAsync(
+            NpgsqlConnection connection,
+            NpgsqlTransaction transaction,
+            int idPedido,
+            CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT id_producto, id_presentacion, cantidad
+            FROM pedido_renglon
+            WHERE id_pedido = @idPedido
+            ORDER BY id_renglon;
+            """;
+        command.Parameters.AddWithValue("idPedido", idPedido);
+
+        var renglones = new List<(int, int?, decimal)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            renglones.Add((
+                reader.GetInt32(0),
+                reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                reader.GetDecimal(2)));
+        }
+
+        return renglones;
+    }
+
+    /// <summary>
+    /// La cadena de empaques del producto, de la unidad hacia arriba. Cada nivel
+    /// sabe quién es su padre y cuántos hijos entrega abrirlo.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<int, NivelEmpaque>> LeerCadenaAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int idProducto,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT pr.id_presentacion, pr.es_base, pr.factor_base,
+                   cp.id_presentacion_padre, cp.cantidad
+            FROM presentacion pr
+            LEFT JOIN composicion_presentacion cp
+                   ON cp.id_presentacion_hija = pr.id_presentacion
+            INNER JOIN producto p ON p.id_producto = pr.id_producto
+            WHERE pr.id_producto = @idProducto
+              AND pr.activo
+              AND p.tipo_fisico = 'UNITARIO_EMPAQUETADO';
+            """;
+        command.Parameters.AddWithValue("idProducto", idProducto);
+
+        var cadena = new Dictionary<int, NivelEmpaque>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var idPresentacion = reader.GetInt32(0);
+            cadena[idPresentacion] = new NivelEmpaque(
+                idPresentacion,
+                reader.GetBoolean(1),
+                reader.GetDecimal(2),
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                reader.IsDBNull(4) ? 0m : reader.GetDecimal(4));
+        }
+
+        return cadena;
+    }
+
+    /// <summary>
+    /// Qué hay físicamente, en la forma que el resolutor entiende: la base cuenta
+    /// lo suelto y el resto cuenta lo cerrado. Un empaque abierto dejó de existir
+    /// como empaque cuando se lo abrió, así que no aparece por su cuenta.
+    /// </summary>
+    private static async Task<IDictionary<int, decimal>> LeerComposicionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int idProducto,
+        int idDeposito,
+        IReadOnlyDictionary<int, NivelEmpaque> cadena,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT id_presentacion, estado, cantidad
+            FROM existencia_empaque
+            WHERE id_producto = @idProducto AND id_deposito = @idDeposito AND cantidad > 0;
+            """;
+        command.Parameters.AddWithValue("idProducto", idProducto);
+        command.Parameters.AddWithValue("idDeposito", idDeposito);
+
+        var disponible = new Dictionary<int, decimal>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var idPresentacion = reader.GetInt32(0);
+            var estado = reader.GetString(1);
+
+            if (!cadena.TryGetValue(idPresentacion, out var nivel))
+            {
+                continue;
+            }
+
+            var esperado = nivel.EsBase ? EstadosEmpaque.Suelto : EstadosEmpaque.Cerrado;
+            if (estado != esperado)
+            {
+                continue;
+            }
+
+            disponible[idPresentacion] = reader.GetDecimal(2);
+        }
+
+        return disponible;
     }
 
     public async Task<AltaLogistica> CancelarAsync(

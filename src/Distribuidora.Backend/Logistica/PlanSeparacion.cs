@@ -8,6 +8,14 @@ namespace Distribuidora.Backend.Logistica;
 public sealed record NivelEmpaque(
     int IdPresentacion,
     bool EsBase,
+
+    /// <summary>
+    /// Unidades base que entrega una unidad de este nivel. El resolutor no lo
+    /// usa -- razona en unidades del nivel, no en base -- pero el movimiento de
+    /// apertura lo necesita para expresar cuánta mercadería cambió de forma.
+    /// </summary>
+    decimal FactorBase,
+
     int? IdPresentacionPadre,
     decimal CantidadPorPadre);
 

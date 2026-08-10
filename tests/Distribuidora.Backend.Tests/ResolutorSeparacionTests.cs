@@ -22,9 +22,9 @@ public sealed class ResolutorSeparacionTests
 
     private static readonly Dictionary<int, NivelEmpaque> Cadena = new()
     {
-        [Unidad] = new NivelEmpaque(Unidad, EsBase: true, IdPresentacionPadre: Blister, CantidadPorPadre: 10m),
-        [Blister] = new NivelEmpaque(Blister, EsBase: false, IdPresentacionPadre: Caja, CantidadPorPadre: 20m),
-        [Caja] = new NivelEmpaque(Caja, EsBase: false, IdPresentacionPadre: null, CantidadPorPadre: 0m)
+        [Unidad] = new NivelEmpaque(Unidad, EsBase: true, FactorBase: 1m, IdPresentacionPadre: Blister, CantidadPorPadre: 10m),
+        [Blister] = new NivelEmpaque(Blister, EsBase: false, FactorBase: 10m, IdPresentacionPadre: Caja, CantidadPorPadre: 20m),
+        [Caja] = new NivelEmpaque(Caja, EsBase: false, FactorBase: 200m, IdPresentacionPadre: null, CantidadPorPadre: 0m)
     };
 
     [Fact]

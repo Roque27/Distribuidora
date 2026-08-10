@@ -108,17 +108,44 @@ public sealed class LogisticaService
             cancellationToken);
     }
 
-    public Task<Resultado<int>> ConfirmarPreparacionAsync(
+    /// <summary>
+    /// Confirma la preparación separando de verdad: abre los empaques mínimos
+    /// necesarios para que el depósito quede con la mercadería en la forma que el
+    /// despacho necesita.
+    ///
+    /// Hasta que esto existió, un pedido de unidades sueltas sobre un depósito con
+    /// solo cajas cerradas llegaba a `PREPARADO` y recién fallaba al despachar.
+    /// </summary>
+    public async Task<Resultado<int>> ConfirmarPreparacionAsync(
         int idPedido,
         int idUsuario,
         CancellationToken cancellationToken = default)
     {
-        return TransicionarAsync(
-            idPedido,
-            EstadosLogisticos.Preparado,
-            new[] { EstadosLogisticos.EnPreparacion },
-            idUsuario,
-            cancellationToken);
+        var pedido = await pedidos.ObtenerAsync(idPedido, cancellationToken);
+        if (pedido is null)
+        {
+            return Resultado<int>.Error(ErroresLogistica.NoEncontrado, "El pedido no existe.");
+        }
+
+        if (await FueraDeAlcanceAsync(pedido.IdSucursal, idUsuario, cancellationToken))
+        {
+            return Resultado<int>.Error(
+                ErroresLogistica.FueraDeAlcance, "No operás en la sucursal del pedido.");
+        }
+
+        var (estado, _) = await reservas.PrepararAsync(idPedido, idUsuario, cancellationToken);
+
+        return estado switch
+        {
+            AltaLogistica.Confirmada => Resultado<int>.Exito(idPedido),
+            AltaLogistica.ComposicionInsuficiente => Resultado<int>.Error(
+                ErroresLogistica.ComposicionInsuficiente,
+                "No hay empaques suficientes para separar el pedido, ni siquiera abriendo."),
+            _ => Resultado<int>.Error(
+                ErroresLogistica.TransicionInvalida,
+                $"El pedido está {pedido.Estado.ToLowerInvariant()} y no se puede confirmar su "
+                + "preparación.")
+        };
     }
 
     /// <summary>
