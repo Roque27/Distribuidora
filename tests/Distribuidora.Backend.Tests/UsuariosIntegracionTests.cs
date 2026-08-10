@@ -403,7 +403,14 @@ public sealed class UsuariosIntegracionTests : IAsyncLifetime
         // únicamente los dos de la prueba. Los demás se restauran en el finally
         // pase lo que pase con las aserciones.
         //
-        // Esto asume que ninguna otra clase de prueba crea usuarios con rol
+        // Esta prueba falló de forma intermitente hasta que el repositorio empezó
+        // a bloquear a los administradores activos antes de contarlos: la
+        // condición dentro del UPDATE no alcanzaba, porque en READ COMMITTED la
+        // subconsulta sobre filas ajenas no se reevalúa y las dos inactivaciones
+        // se veían la una a la otra todavía activas. Fallaba solo bajo carga, que
+        // es cuando las dos llegaban a superponerse de verdad.
+        //
+        // Sigue asumiendo que ninguna otra clase de prueba crea usuarios con rol
         // ADMINISTRADOR mientras esta corre: xUnit las ejecuta en paralelo y un
         // administrador nuevo haría que ninguna de las dos inactivaciones sea la
         // última. Si hace falta uno, que sea ADMINISTRACION.

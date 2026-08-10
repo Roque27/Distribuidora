@@ -29,6 +29,33 @@ public sealed class NpgsqlUsuarioAdministracionRepository : IUsuarioAdministraci
               AND otro.id_usuario <> @id)
         """;
 
+    /// <summary>
+    /// Bloquea a los administradores activos antes de que la sentencia cuente
+    /// cuántos quedan.
+    ///
+    /// Sin esto la protección no se sostiene bajo concurrencia. En READ COMMITTED
+    /// PostgreSQL reevalúa la condición sobre la fila que la sentencia modifica,
+    /// pero no sobre las filas ajenas que mira la subconsulta: dos inactivaciones
+    /// simultáneas de los dos últimos administradores ven cada una al otro
+    /// todavía activo, las dos pasan la guarda y la instalación se queda sin
+    /// ninguno. Con el bloqueo, la segunda espera a que la primera confirme y
+    /// entonces cuenta bien.
+    ///
+    /// Se toma siempre y no solo cuando el usuario es administrador. Distinguir
+    /// exigiría leer el rol antes de bloquear, que es justamente la lectura sin
+    /// protección que este bloqueo existe para evitar. El costo es que dos bajas
+    /// o dos cambios de rol simultáneos se serializan, y son operaciones de
+    /// administración que ocurren de a una.
+    /// </summary>
+    private const string BloquearAdministradores = """
+        SELECT u.id_usuario
+        FROM usuarios u
+        INNER JOIN roles r ON r.id_rol = u.id_rol
+        WHERE u.activo AND r.codigo = 'ADMINISTRADOR'
+        ORDER BY u.id_usuario
+        FOR UPDATE OF u;
+        """;
+
     private readonly NpgsqlDataSource dataSource;
 
     public NpgsqlUsuarioAdministracionRepository(NpgsqlDataSource dataSource)
@@ -241,6 +268,8 @@ public sealed class NpgsqlUsuarioAdministracionRepository : IUsuarioAdministraci
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        await BloquearAdministradoresAsync(connection, transaction, cancellationToken);
+
         await using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
@@ -288,6 +317,8 @@ public sealed class NpgsqlUsuarioAdministracionRepository : IUsuarioAdministraci
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await BloquearAdministradoresAsync(connection, transaction, cancellationToken);
 
         await using (var command = connection.CreateCommand())
         {
@@ -512,6 +543,17 @@ public sealed class NpgsqlUsuarioAdministracionRepository : IUsuarioAdministraci
         }
 
         return AltaUsuario.UltimoAdministrador;
+    }
+
+    private static async Task BloquearAdministradoresAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = BloquearAdministradores;
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task AuditarAsync(
