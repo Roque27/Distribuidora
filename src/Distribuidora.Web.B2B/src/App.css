@@ -186,6 +186,22 @@ dt {
   width: 110px;
 }
 
+/*
+ * Una propuesta es una decisión pendiente y no una fila más del historial: el
+ * borde la separa de lo que solo se lee.
+ */
+.propuesta {
+  margin-top: 16px;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  display: grid;
+  gap: 8px;
+}
+
+.propuesta p {
+  margin: 0;
+}
+
 .modalidades button,
 .renglones button {
   padding-block: 6px;

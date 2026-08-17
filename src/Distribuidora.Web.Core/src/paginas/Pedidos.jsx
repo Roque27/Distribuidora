@@ -34,8 +34,9 @@ export default function Pedidos() {
           <h2>Pedidos</h2>
           <p className="ayuda">
             Un borrador no tiene número y no reserva stock. Confirmarlo lo numera, congela una
-            instantánea de precios y datos, y lo deja ingresado. La aprobación y la reserva llegan
-            con la historia siguiente.
+            instantánea de precios y datos, y lo deja ingresado. De ahí en adelante el pedido se
+            opera desde <Link to="/logistica/pedidos">Logística</Link>: aprobar reserva la
+            mercadería y la saca de lo disponible.
           </p>
         </div>
         <button type="button" onClick={() => setAbriendo(true)}>
@@ -75,9 +76,11 @@ export default function Pedidos() {
             }}
           >
             <option value="">Todos</option>
-            <option value="BORRADOR">Borradores</option>
-            <option value="INGRESADO">Ingresados</option>
-            <option value="CANCELADO">Cancelados</option>
+            {Object.entries(ESTADOS_PEDIDO).map(([clave, etiqueta]) => (
+              <option key={clave} value={clave}>
+                {etiqueta}
+              </option>
+            ))}
           </select>
         </Campo>
       </form>

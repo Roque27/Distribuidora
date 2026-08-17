@@ -134,7 +134,16 @@ public sealed record FiltroPedidos(
     int? IdVendedor,
     int? IdSucursal,
     CanalPedido? Canal,
-    string? Estado,
+
+    /// <summary>
+    /// Estados que la búsqueda admite, o <c>null</c> para todos.
+    ///
+    /// Es una colección y no un estado suelto porque una etapa del ciclo
+    /// logístico junta varios: la bandeja de preparación quiere el aprobado que
+    /// nadie tocó y el que ya está en curso, y pedirlos por separado partiría la
+    /// paginación en dos listas que no se pueden recorrer juntas.
+    /// </summary>
+    IReadOnlyCollection<string>? Estados,
     DateTimeOffset? Desde,
     DateTimeOffset? Hasta,
     int Pagina,

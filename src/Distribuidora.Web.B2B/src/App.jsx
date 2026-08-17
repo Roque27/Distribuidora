@@ -315,6 +315,7 @@ function App() {
                       key={idSucursal}
                       idSucursal={idSucursal}
                       puedeComprar={comercio.clienteActivo}
+                      idUsuario={user.idUsuario}
                     />
                   )}
                 </>

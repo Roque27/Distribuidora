@@ -102,3 +102,27 @@ export function confirmar(idPedido, totalAceptado, clave) {
 export function cancelar(idPedido, motivo) {
   return pedir(`/api/portal/pedidos/${idPedido}/cancelacion`, conCuerpo('POST', { motivo }))
 }
+
+/**
+ * La propuesta vigente del pedido, o `null` si no hay ninguna. Preguntar por una
+ * propuesta que no existe es lo normal en un pedido que avanzó bien, así que el
+ * servidor responde 204 y acá eso no es un error.
+ */
+export function propuesta(idPedido) {
+  return pedir(`/api/portal/pedidos/${idPedido}/propuesta`)
+}
+
+/**
+ * Acepta la reducción. Los precios no se recalculan: el total nuevo son las
+ * cantidades propuestas por los precios que ya se habían congelado.
+ */
+export function aceptarPropuesta(idPedido) {
+  return pedir(`/api/portal/pedidos/${idPedido}/propuesta/aceptacion`, { method: 'POST' })
+}
+
+export function rechazarPropuesta(idPedido, motivo) {
+  return pedir(
+    `/api/portal/pedidos/${idPedido}/propuesta/rechazo`,
+    conCuerpo('POST', { motivo }),
+  )
+}

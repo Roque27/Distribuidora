@@ -21,6 +21,7 @@ import Cliente from './paginas/Cliente.jsx'
 import SolicitudesAcceso from './paginas/SolicitudesAcceso.jsx'
 import Pedidos from './paginas/Pedidos.jsx'
 import Pedido from './paginas/Pedido.jsx'
+import Logistica from './paginas/Logistica.jsx'
 import Usuarios from './paginas/Usuarios.jsx'
 import CambiarPassword from './paginas/CambiarPassword.jsx'
 import Organizacion from './paginas/Organizacion.jsx'
@@ -193,6 +194,7 @@ function App() {
           <Route path="/comercial/accesos" element={<SolicitudesAcceso />} />
           <Route path="/comercial/pedidos" element={<Pedidos />} />
           <Route path="/comercial/pedidos/:idPedido" element={<Pedido />} />
+          <Route path="/logistica/pedidos" element={<Logistica />} />
           <Route path="/administracion/usuarios" element={<Usuarios />} />
           <Route path="/cuenta/password" element={<CambiarPassword />} />
           <Route path="/organizacion" element={<Organizacion />} />

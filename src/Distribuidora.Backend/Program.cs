@@ -55,6 +55,7 @@ builder.Services.AddDistribuidoraPrecios();
 builder.Services.AddDistribuidoraClientes();
 builder.Services.AddDistribuidoraPedidos();
 builder.Services.AddDistribuidoraLogistica();
+builder.Services.AddDistribuidoraTrabajos(builder.Configuration);
 
 var app = builder.Build();
 
@@ -74,6 +75,10 @@ app.UseAuthorization();
 // y recién entonces si su credencial se lo permite. Al revés, un anónimo pidiendo
 // un endpoint protegido recibiría el aviso de cambio de password en lugar de 401.
 app.UseMiddleware<CredencialPendienteMiddleware>();
+
+// Después de la autorización: el tablero de trabajos, si el ambiente lo expone,
+// se apoya en la política de administración interna.
+app.UseDistribuidoraTrabajos();
 
 app.MapControllers();
 app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions

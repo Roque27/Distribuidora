@@ -47,8 +47,13 @@ public interface IPropuestaRepository
     /// <summary>
     /// Barrido de propuestas vencidas. Devuelve cuántas cerró. Es idempotente y
     /// seguro ante ejecuciones superpuestas, como exige D010.
+    ///
+    /// No recibe usuario: el vencimiento no lo decide nadie. V023 exime a
+    /// <c>VENCIDA</c> de nombrar quién respondió justamente por eso, y pedir un
+    /// usuario acá obligaría a inventar una cuenta de sistema que ninguna otra
+    /// parte necesita.
     /// </summary>
-    Task<int> VencerAsync(int idUsuarioSistema, CancellationToken cancellationToken = default);
+    Task<int> VencerAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class NpgsqlPropuestaRepository : IPropuestaRepository
@@ -407,7 +412,6 @@ public sealed class NpgsqlPropuestaRepository : IPropuestaRepository
     }
 
     public async Task<int> VencerAsync(
-        int idUsuarioSistema,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

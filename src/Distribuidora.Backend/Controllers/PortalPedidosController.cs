@@ -7,6 +7,7 @@ using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Clientes;
 using Distribuidora.Backend.Identity;
 using Distribuidora.Backend.Inventario;
+using Distribuidora.Backend.Logistica;
 using Distribuidora.Backend.Pedidos;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -47,17 +48,20 @@ public sealed class PortalPedidosController : ControllerBase
     private readonly CatalogoVentaService catalogo;
     private readonly AccesoService accesos;
     private readonly IdempotenciaService idempotencia;
+    private readonly LogisticaService logistica;
 
     public PortalPedidosController(
         PedidoService pedidos,
         CatalogoVentaService catalogo,
         AccesoService accesos,
-        IdempotenciaService idempotencia)
+        IdempotenciaService idempotencia,
+        LogisticaService logistica)
     {
         this.pedidos = pedidos;
         this.catalogo = catalogo;
         this.accesos = accesos;
         this.idempotencia = idempotencia;
+        this.logistica = logistica;
     }
 
     [HttpGet("catalogo")]
@@ -89,7 +93,7 @@ public sealed class PortalPedidosController : ControllerBase
     public async Task<ActionResult<Pagina<Pedido>>> Historial(
         [FromQuery] string? numero = null,
         [FromQuery] int? idSucursal = null,
-        [FromQuery] string? estado = null,
+        [FromQuery] string[]? estado = null,
         [FromQuery] DateTimeOffset? desde = null,
         [FromQuery] DateTimeOffset? hasta = null,
         [FromQuery] int pagina = 1,
@@ -308,6 +312,95 @@ public sealed class PortalPedidosController : ControllerBase
             ? Responder(await pedidos.CancelarAsync(
                 idPedido, request.Motivo, contexto.Valor.Tomador, cancellationToken))
             : Problema(contexto.Codigo!, contexto.Mensaje!);
+    }
+
+    /// <summary>
+    /// La propuesta vigente del pedido, si la hay.
+    ///
+    /// El pedido se lee primero con el tomador del comercio: eso comprueba el
+    /// vínculo. Ir directo a la propuesta dejaría que adivinar un identificador
+    /// mostrara lo que otro comercio negocia.
+    /// </summary>
+    [HttpGet("pedidos/{idPedido:int}/propuesta")]
+    public async Task<ActionResult<Propuesta>> ObtenerPropuesta(
+        int idPedido,
+        CancellationToken cancellationToken)
+    {
+        var contexto = await ResolverAsync(cancellationToken);
+        if (!contexto.EsExito)
+        {
+            return Problema(contexto.Codigo!, contexto.Mensaje!);
+        }
+
+        var pedido = await pedidos.ObtenerAsync(idPedido, contexto.Valor.Tomador, cancellationToken);
+        if (!pedido.EsExito)
+        {
+            return Problema(pedido.Codigo!, pedido.Mensaje!);
+        }
+
+        var propuesta = await logistica.ObtenerPropuestaAsync(idPedido, cancellationToken);
+
+        // Sin propuesta vigente la respuesta es vacía y no un error: preguntar por
+        // una propuesta que no existe es lo normal en un pedido que avanzó bien.
+        return propuesta is null ? NoContent() : Ok(propuesta);
+    }
+
+    /// <summary>
+    /// El comercio acepta la reducción. Quien creó el pedido del portal es su
+    /// propia cuenta, así que la respuesta es suya y de nadie más: el servicio lo
+    /// vuelve a comprobar contra el creador.
+    /// </summary>
+    [HttpPost("pedidos/{idPedido:int}/propuesta/aceptacion")]
+    public async Task<IActionResult> AceptarPropuesta(
+        int idPedido,
+        CancellationToken cancellationToken)
+    {
+        var contexto = await ResolverAsync(cancellationToken);
+        if (!contexto.EsExito)
+        {
+            return Problema(contexto.Codigo!, contexto.Mensaje!);
+        }
+
+        var pedido = await pedidos.ObtenerAsync(idPedido, contexto.Valor.Tomador, cancellationToken);
+        if (!pedido.EsExito)
+        {
+            return Problema(pedido.Codigo!, pedido.Mensaje!);
+        }
+
+        return Responder(await logistica.AceptarPropuestaAsync(
+            idPedido, contexto.Valor.Tomador.IdUsuario, cancellationToken));
+    }
+
+    /// <summary>
+    /// El comercio rechaza la reducción y el pedido queda cancelado por ajuste.
+    /// El motivo es obligatorio por la misma razón que en cualquier cancelación:
+    /// alguien va a tener que explicar después por qué esta venta no se hizo.
+    /// </summary>
+    [HttpPost("pedidos/{idPedido:int}/propuesta/rechazo")]
+    public async Task<IActionResult> RechazarPropuesta(
+        int idPedido,
+        CancelacionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var contexto = await ResolverAsync(cancellationToken);
+        if (!contexto.EsExito)
+        {
+            return Problema(contexto.Codigo!, contexto.Mensaje!);
+        }
+
+        var pedido = await pedidos.ObtenerAsync(idPedido, contexto.Valor.Tomador, cancellationToken);
+        if (!pedido.EsExito)
+        {
+            return Problema(pedido.Codigo!, pedido.Mensaje!);
+        }
+
+        return Responder(await logistica.RechazarPropuestaAsync(
+            idPedido, request.Motivo, contexto.Valor.Tomador.IdUsuario, cancellationToken));
     }
 
     /// <summary>

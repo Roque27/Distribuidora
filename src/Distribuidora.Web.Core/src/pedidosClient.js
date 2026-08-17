@@ -34,6 +34,14 @@ function enviarJson(path, method, datos, encabezados) {
 function consulta(parametros) {
   const query = new URLSearchParams()
   for (const [clave, valor] of Object.entries(parametros ?? {})) {
+    // Una etapa del ciclo logístico junta varios estados y viaja repitiendo el
+    // parámetro. Unirlos con coma daría un solo valor que el servidor buscaría
+    // como si fuera el nombre de un estado.
+    if (Array.isArray(valor)) {
+      valor.forEach((elemento) => query.append(clave, elemento))
+      continue
+    }
+
     if (valor !== null && valor !== undefined && valor !== '') {
       query.set(clave, valor)
     }
@@ -99,8 +107,30 @@ export const pedidos = {
 export const ESTADOS_PEDIDO = {
   BORRADOR: 'borrador',
   INGRESADO: 'ingresado',
+  APROBADO: 'aprobado',
+  AJUSTE_PENDIENTE: 'ajuste pendiente',
+  PROPUESTA_VENCIDA: 'propuesta vencida',
+  EN_PREPARACION: 'en preparación',
+  PREPARADO: 'preparado',
+  DESPACHADO: 'despachado',
   CANCELADO: 'cancelado',
+  CANCELADO_POR_AJUSTE: 'cancelado por ajuste',
+  CANCELADO_SIN_STOCK: 'cancelado sin stock',
 }
+
+/**
+ * Los tres finales de cancelación. La restricción de la base los trata igual --
+ * los tres exigen fecha y usuario -- y la pantalla también: un pedido cancelado
+ * no vuelve, sea cual sea el motivo.
+ */
+export const CANCELADOS = new Set([
+  'CANCELADO',
+  'CANCELADO_POR_AJUSTE',
+  'CANCELADO_SIN_STOCK',
+])
+
+/** Estados en los que el pedido todavía no comprometió mercadería. */
+export const SIN_RESERVAS = new Set(['BORRADOR', 'INGRESADO'])
 
 export const ETIQUETAS_CANAL = {
   WebCore: 'Web Core',
@@ -114,11 +144,21 @@ export const ETIQUETAS_ORIGEN_PRECIO = {
 }
 
 export function claseEstado(estado) {
-  if (estado === 'INGRESADO') {
-    return 'etiqueta etiqueta-activo'
+  if (CANCELADOS.has(estado)) {
+    return 'etiqueta etiqueta-inactivo'
   }
 
-  return estado === 'BORRADOR' ? 'etiqueta etiqueta-borrador' : 'etiqueta etiqueta-inactivo'
+  if (estado === 'BORRADOR') {
+    return 'etiqueta etiqueta-borrador'
+  }
+
+  // Esperando una decisión de alguien: el ajuste, la respuesta del cliente o la
+  // propuesta que se dejó vencer. Se distingue del pedido que avanza solo.
+  if (estado === 'AJUSTE_PENDIENTE' || estado === 'PROPUESTA_VENCIDA') {
+    return 'etiqueta etiqueta-borrador'
+  }
+
+  return 'etiqueta etiqueta-activo'
 }
 
 export function formatearImporte(valor) {

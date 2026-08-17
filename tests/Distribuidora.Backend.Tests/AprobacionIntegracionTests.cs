@@ -4,6 +4,8 @@ using Distribuidora.Backend.Catalogo;
 using Distribuidora.Backend.Inventario;
 using Distribuidora.Backend.Logistica;
 using Distribuidora.Backend.Pedidos;
+using Distribuidora.Backend.Trabajos;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 
@@ -389,6 +391,93 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
         Assert.Null(reserva.VenceEn);
     }
 
+    /// <summary>
+    /// La bandeja de una etapa del ciclo junta varios estados: preparación quiere
+    /// el aprobado que nadie tocó y el que ya está en curso. Sin filtro plural
+    /// habría que pedirlos por separado y la paginación quedaría partida en dos
+    /// listas que no se pueden recorrer juntas.
+    /// </summary>
+    [Fact]
+    public async Task LaBandejaFiltraPorVariosEstadosALaVez()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 100m);
+
+        var ingresado = await CrearPedidoAsync((idProducto, 1m, 1m));
+        var aprobado = await CrearPedidoAsync((idProducto, 1m, 1m));
+        var enPreparacion = await CrearPedidoAsync((idProducto, 1m, 1m));
+
+        foreach (var idPedido in new[] { aprobado, enPreparacion })
+        {
+            Assert.True((await logistica.AprobarAsync(
+                idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).Resultado.EsExito);
+        }
+
+        Assert.True((await logistica.IniciarPreparacionAsync(enPreparacion, idUsuario)).EsExito);
+
+        var bandeja = new NpgsqlPedidoRepository(dataSource!);
+        var etapa = await bandeja.BuscarAsync(new FiltroPedidos(
+            null,
+            null,
+            null,
+            idSucursal,
+            null,
+            new[] { EstadosLogisticos.Aprobado, EstadosLogisticos.EnPreparacion },
+            null,
+            null,
+            1,
+            100));
+
+        var encontrados = etapa.Elementos.Select(pedido => pedido.IdPedido).ToArray();
+        Assert.Contains(aprobado, encontrados);
+        Assert.Contains(enPreparacion, encontrados);
+        Assert.DoesNotContain(ingresado, encontrados);
+
+        // Vacío no es "ningún estado": es un formulario que no eligió nada.
+        var sinFiltro = await bandeja.BuscarAsync(new FiltroPedidos(
+            null, null, null, idSucursal, null, Array.Empty<string>(), null, null, 1, 100));
+
+        Assert.Contains(ingresado, sinFiltro.Elementos.Select(pedido => pedido.IdPedido));
+    }
+
+    /// <summary>
+    /// La garantía sobre la que se apoya la pantalla de Web B2B: el creador de un
+    /// pedido del portal es la cuenta del comercio, y responder la propuesta es
+    /// suyo. Un usuario de otra sucursal no responde por él ni para aceptar ni
+    /// para rechazar.
+    /// </summary>
+    [Fact]
+    public async Task UnUsuarioAjenoNoRespondeLaPropuestaDeOtro()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        var aceptacion = await logistica.AceptarPropuestaAsync(idPedido, idUsuarioAjeno);
+        Assert.False(aceptacion.EsExito);
+        Assert.Equal(ErroresLogistica.FueraDeAlcance, aceptacion.Codigo);
+
+        var rechazo = await logistica.RechazarPropuestaAsync(
+            idPedido, "No me sirve", idUsuarioAjeno);
+        Assert.False(rechazo.EsExito);
+        Assert.Equal(ErroresLogistica.FueraDeAlcance, rechazo.Codigo);
+
+        // Y la propuesta sigue en pie para quien sí puede responderla.
+        Assert.Equal(EstadosLogisticos.AjustePendiente, await EstadoAsync(idPedido));
+        Assert.NotNull(await logistica.ObtenerPropuestaAsync(idPedido));
+    }
+
     [Fact]
     public async Task RechazarCancelaPorAjusteYLiberaLoOfrecido()
     {
@@ -466,14 +555,52 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             WHERE id_pedido = {idPedido};
             """);
 
-        Assert.True(await propuestas.VencerAsync(idUsuario) >= 1);
+        Assert.True(await propuestas.VencerAsync() >= 1);
 
         Assert.Equal(EstadosLogisticos.PropuestaVencida, await EstadoAsync(idPedido));
         Assert.Equal(EstadosReserva.Liberada, Assert.Single(
             await repositorio.ListarAsync(idPedido)).Estado);
 
         // Es idempotente: correrlo otra vez no vuelve a tocar nada.
-        Assert.Equal(0, await propuestas.VencerAsync(idUsuario));
+        Assert.Equal(0, await propuestas.VencerAsync());
+    }
+
+    /// <summary>
+    /// El trabajo programado de D010 sobre el barrido real. La expresión horaria
+    /// y el registro en Hangfire se prueban aparte; lo que importa acá es que el
+    /// disparador llegue al repositorio y produzca el mismo efecto.
+    /// </summary>
+    [Fact]
+    public async Task ElTrabajoProgramadoCorreElBarrido()
+    {
+        if (!HayBase)
+        {
+            return;
+        }
+
+        await ExistenciaAsync(idProducto, 6m);
+        var idPedido = await CrearPedidoAsync((idProducto, 10m, 1m));
+
+        Assert.True((await logistica.ProponerAsync(
+            idPedido, new SolicitudAprobacion(idDeposito), idUsuario)).EsExito);
+
+        await EjecutarAsync($"""
+            UPDATE propuesta SET vence_en = NOW() - INTERVAL '1 minute'
+            WHERE id_pedido = {idPedido};
+            """);
+
+        var trabajo = new VencimientoPropuestasJob(
+            propuestas, NullLogger<VencimientoPropuestasJob>.Instance);
+
+        await trabajo.EjecutarAsync();
+
+        Assert.Equal(EstadosLogisticos.PropuestaVencida, await EstadoAsync(idPedido));
+        Assert.Equal(EstadosReserva.Liberada, Assert.Single(
+            await repositorio.ListarAsync(idPedido)).Estado);
+
+        // Dos ejecuciones superpuestas no vuelven a cerrar lo mismo.
+        await trabajo.EjecutarAsync();
+        Assert.Equal(EstadosLogisticos.PropuestaVencida, await EstadoAsync(idPedido));
     }
 
     [Fact]
@@ -493,7 +620,7 @@ public sealed class AprobacionIntegracionTests : IAsyncLifetime
             UPDATE propuesta SET vence_en = NOW() - INTERVAL '1 minute'
             WHERE id_pedido = {idPedido};
             """);
-        await propuestas.VencerAsync(idUsuario);
+        await propuestas.VencerAsync();
 
         var segunda = await logistica.ProponerAsync(
             idPedido, new SolicitudAprobacion(idDeposito), idUsuario);

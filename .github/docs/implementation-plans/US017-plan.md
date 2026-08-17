@@ -251,8 +251,9 @@ Segunda entrega:
 - [x] `V023`, propuesta versionada con reservas temporales de 24 horas.
 - [x] Aceptación, rechazo, nueva versión y vencimiento comprobado al aceptar.
 - [x] Pruebas de propuesta y vencimiento: 10 casos contra PostgreSQL.
-- [ ] Hangfire y el job horario. El barrido está escrito y probado
-      (`IPropuestaRepository.VencerAsync`, idempotente); falta programarlo.
+- [x] Hangfire y el job horario. `VencimientoPropuestasJob` corre con la
+      expresión de D010 sobre almacenamiento PostgreSQL en esquema propio.
+      6 casos del cableado sin base y 1 de integración del disparador.
 
 Tercera entrega:
 
@@ -262,9 +263,13 @@ Tercera entrega:
       lado. El despacho egresa contra lo separado y no contra lo pedido.
 - [x] Sustitución por equivalencia, gobernada por `presentacion.controla_cerrada`.
       6 casos del resolutor y 2 de integración.
-- [ ] Bandejas de Web Core.
-- [ ] Avance y respuesta a la propuesta en Web B2B.
-- [ ] Pruebas de preparación y autorización.
+- [x] Bandejas de Web Core: una pantalla con una pestaña por etapa -- aprobación,
+      preparación, despacho y ajustes pendientes -- que opera el ciclo desde la
+      fila, sin entrar a cada pedido.
+- [x] Avance y respuesta a la propuesta en Web B2B. El portal muestra en qué
+      punto del ciclo está cada pedido y responde el ajuste desde la bandeja.
+- [x] Pruebas de preparación y de autorización de punta a punta: 40 casos contra
+      el host real, uno por ruta y rol.
 
 ## Ajustes al plan durante la ejecución
 
@@ -289,6 +294,52 @@ Tercera entrega:
 - **La restricción de cancelación de V018 nombraba solo a `CANCELADO`.** Con los
   dos finales nuevos, un pedido cancelado por ajuste o por falta de stock podía
   quedar sin decir quién ni cuándo. Se amplió.
+- **`VencerAsync` recibía un usuario que no usaba.** El barrido lo aceptaba
+  desde que se escribió, pero ninguna de sus sentencias lo escribía en ningún
+  lado, y con razón: V023 exime a `VENCIDA` de nombrar quién respondió porque el
+  vencimiento no lo decide nadie. Programar el job lo dejó a la vista -- había
+  que decidir qué usuario pasarle -- y la respuesta era que no hay ninguno. Se
+  quitó el parámetro en lugar de inventar una cuenta de sistema que ninguna otra
+  parte necesita.
+- **La configuración de una prueba de host tiene que llegar por variables de
+  entorno.** `ConfigureAppConfiguration` de la fábrica agrega sus fuentes después
+  de que el arranque ya leyó las suyas, y varios registros leen en el momento de
+  registrarse: `AddJwtBearer` copia emisor, audiencia y clave en sus parámetros de
+  validación, y los trabajos deciden ahí si levantan el servidor. El host quedaba
+  firmando con una clave y validando con otra, y todo respondía 401 sin decir por
+  qué. Con variables de entorno los valores están antes de que nadie los lea.
+- **Web B2B ofrecía responder propuestas que no eran de esa cuenta.** El
+  historial del portal filtra por comercio, no por creador, así que un pedido que
+  el comercio pidió por teléfono -- y que cargó administración -- aparece en su
+  bandeja con toda razón. Pero la propuesta la responde quien creó el pedido, así
+  que los botones ofrecían algo que el servidor rechazaba con
+  `fuera_de_alcance`. Lo encontró el recorrido contra la aplicación, no una
+  prueba: las pruebas cubrían al creador y al usuario ajeno, y este es un tercer
+  caso -- el mismo comercio, otra cuenta. Ahora la propuesta se muestra igual,
+  porque el comercio tiene que saber qué está esperando, pero sin ofrecer una
+  acción que no le corresponde.
+- **El filtro de estado de la bandeja pasó a ser plural.** Una etapa del ciclo
+  junta varios estados -- preparación quiere el aprobado que nadie tocó y el que
+  ya está en curso --, y con un estado suelto había que pedirlos por separado y la
+  paginación quedaba partida en dos listas que no se pueden recorrer juntas. El
+  parámetro sigue llamándose `estado` y se repite para pedir varios, así que las
+  llamadas de un solo estado no cambiaron. Una lista vacía es ausencia de filtro y
+  no "ningún estado": llega de un formulario que no eligió nada.
+- **La cancelación de la ficha de pedido dependía del estado y no lo sabía.**
+  Usaba siempre la de US016, que no toca inventario. Sobre un pedido aprobado eso
+  habría dejado las reservas activas sobre un pedido cancelado. Ahora elige según
+  el estado, y el texto del panel dice cuál de las dos cosas va a pasar.
+- **El botón de cancelar del portal se ofrecía en cualquier estado.** Mientras el
+  pedido no tocaba inventario daba igual: el servidor rechazaba y no pasaba nada.
+  Con el ciclo logístico, un despachado seguía mostrando "Cancelar" y ofrecía algo
+  que ya no existe. Se limitó a los dos estados en que la cancelación sigue siendo
+  del comercio.
+- **Los trabajos se apagan por configuración, no por ambiente.**
+  `Trabajos:Habilitados` existe porque varias instancias del backend detrás de un
+  balanceador no necesitan todas procesar la cola, y una máquina de desarrollo
+  puede no querer procesarla nunca. Con los trabajos apagados el trabajo sigue
+  registrado en el contenedor: apagar el servidor no debería borrar la capacidad
+  de invocarlo a mano.
 - **La transición de estado tiene que ir antes de insertar las reservas.**
   Insertando primero, la segunda de dos aprobaciones simultáneas del mismo pedido
   chocaba contra el índice único de reservas activas y moría con una violación de
@@ -299,8 +350,7 @@ Tercera entrega:
 **Primera entrega terminada y separación física resuelta.** `V020` y `V021`
 aplicadas; la disponibilidad la respetan el egreso, la transferencia y el ajuste
 de US012; y el ciclo va de aprobar a despachar, con cancelación que libera.
-494 pruebas en verde contra
-PostgreSQL, estables sobre tres corridas.
+508 pruebas en verde contra PostgreSQL.
 
 Recorrido contra la aplicación con la base de demostración: aprobar reserva sin
 mover existencia, un egreso rebota con `stock_reservado` mientras la reserva
@@ -337,14 +387,101 @@ disponibles rebota al aprobar con el detalle del faltante, la propuesta ofrece
 treinta y cinco, y al aceptarla el pedido queda aprobado en 420.000 con la
 reserva ya definitiva.
 
-Queda de US017:
+**El barrido ya corre solo.** Hangfire con almacenamiento PostgreSQL en el
+esquema `hangfire`, que él mismo prepara y que queda fuera del migrador según
+D010. `VencimientoPropuestasJob` dispara `VencerAsync` cada hora en punto; el
+tablero existe detrás de la política de administración interna pero viene
+apagado, y solo se enciende en desarrollo.
 
-- **Hangfire y el job horario** de D010. El barrido está escrito y probado
-  -- `VencerAsync` es idempotente y cierra propuestas y reservas en una
-  transacción --, pero hoy hay que invocarlo a mano: falta la dependencia y el
-  `RecurringJob`.
-- **La pantalla de respuesta en Web B2B.** El creador de un pedido del portal es
-  la cuenta del comercio, y sin esa pantalla su propuesta solo se puede responder
-  desde administración.
-- **Las bandejas operativas de Web Core**: hoy el ciclo entero solo se opera por
-  API.
+Comprobado contra la base: al arrancar, Hangfire crea sus doce tablas en el
+esquema propio y deja `recurring-job:propuestas-vencimiento` con `0 * * * *` y su
+próxima ejecución cargada. El trabajo se disparó solo en la hora en punto y
+terminó `Succeeded`; sobre una propuesta ya vencida la cerró, liberó su reserva
+temporal con el motivo y dejó el pedido en `PROPUESTA_VENCIDA`, con
+`id_usuario_responde` en nulo -- que es justamente por qué el parámetro de
+usuario sobraba.
+
+El tablero responde 401 sin credencial, 403 con una cuenta de comercio y 200 con
+una de administración, como pide D010.
+
+Dos cosas para el despliegue, no para el diseño:
+
+- La cuenta de aplicación necesita poder crear su esquema la primera vez, o hay
+  que crearlo a mano y darle permisos. `PrepareSchemaIfNecessary` está en `true`.
+- El tablero se autentica con el mismo JWT que el resto de la API. Desde un
+  navegador eso no alcanza -- no hay cookie --, así que hoy sirve detrás de un
+  proxy que agregue el encabezado, no como pantalla de uso directo.
+
+**Web B2B ya responde la propuesta.** El portal gana tres rutas propias bajo
+`api/portal` -- leer la propuesta vigente, aceptarla y rechazarla -- porque las de
+`api/logistica` exigen `PedidosTomar` y una cuenta de comercio no la tiene. Cada
+una lee primero el pedido con el tomador del comercio: eso comprueba el vínculo,
+así que adivinar un identificador ajeno no muestra lo que otro negocia.
+
+La propuesta se busca sola al cargar el historial, sin que el comercio tenga que
+ir pidiéndola pedido por pedido, y trae el detalle del pedido con ella porque los
+renglones propuestos solo viajan con identificadores.
+
+El historial además dejó de mostrar el estado interno crudo. `AJUSTE_PENDIENTE`
+es exacto para quien lo programó y no le dice al comercio que hay algo esperando
+una respuesta suya.
+
+**Web Core ya opera el ciclo.** Una pantalla de logística con una pestaña por
+etapa: aprobación, preparación, despacho y ajustes pendientes. La acción vive en
+la fila y no en la ficha del pedido, porque el trabajo es en lote -- aprobar
+veinte pedidos entrando y saliendo de cada ficha es el mismo trabajo veinte
+veces. Aprobar abre el panel que elige depósito y ofrece las dos salidas: reservar
+o, si no alcanza, proponer la versión reducida. Cuando la reserva falla, el
+detalle de faltantes se muestra producto por producto con lo pedido y lo
+disponible.
+
+La ficha del pedido conserva lo suyo: muestra la propuesta abierta en solo
+lectura -- la responde el creador, y si administración también pudiera aceptarla
+la conformidad del cliente dejaría de existir.
+
+## Recorrido contra la aplicación
+
+Con la base de demostración y las tres capas levantadas, el ciclo entero de punta
+a punta:
+
+- Un pedido de dos packs y kilo y medio de almendras rebota al aprobar con el
+  faltante producto por producto -- las almendras estaban enteras en el depósito
+  pero reservadas por otro pedido, que es exactamente lo que la disponibilidad
+  tiene que ver.
+- Un pedido del portal por trescientos packs con doscientas veintiocho unidades
+  disponibles recibe una propuesta de treinta y ocho packs: el redondeo a
+  presentación entera se respeta. El comercio la acepta desde su portal, el pedido
+  queda aprobado en 273.600 -- treinta y ocho por el mismo precio congelado -- y la
+  reserva temporal se vuelve definitiva.
+- Preparar y despachar ese pedido baja la existencia de 240 a 12, deja la reserva
+  en `CONSUMIDA` y genera el movimiento de egreso.
+- El rechazo funciona desde los dos lados: administración sobre un pedido que
+  cargó ella, el comercio sobre el suyo. Los dos dejan `CANCELADO_POR_AJUSTE`,
+  liberan la reserva y guardan el motivo.
+- Una propuesta vencida que el barrido todavía no procesó no se acepta: el
+  servidor responde `transicion_invalida` sin mirar el estado guardado.
+- La bandeja por etapa devuelve `APROBADO` y `EN_PREPARACION` en una sola página.
+
+**La autorización de cada ruta quedó cubierta.** `AutorizacionEndpointsTests`
+levanta el host real y recorre las trece rutas del ciclo con tres preguntas cada
+una: sin credencial responde 401, con el rol equivocado responde 403, y con el
+rol correcto pasa la puerta. Son 40 casos.
+
+La matriz de políticas ya estaba probada -- qué roles satisface cada política --,
+pero nadie probaba la otra mitad: que la ruta declare la política correcta. Es el
+error fácil de cometer, porque una ruta nueva copiada de otro controlador hereda
+su política sin que nada lo señale.
+
+El rol rechazado de cada caso no es cualquiera: es el que más se parece al
+autorizado. Contra `PedidosAprobar` se prueba el vendedor, que toma pedidos pero
+no decide a qué otro pedido se le quita el stock; contra el portal se prueba
+administración, que ve el pedido pero no responde por el comercio.
+
+Las comprobaciones negativas no tocan la base -- el 401 y el 403 los resuelve el
+middleware antes del controlador --, así que valen sin PostgreSQL. La del tablero
+de trabajos sí lo necesita, porque solo se monta con el servidor de Hangfire
+encendido.
+
+## US017 terminada
+
+Las tres entregas cerradas y el ciclo completo verificado contra la aplicación.

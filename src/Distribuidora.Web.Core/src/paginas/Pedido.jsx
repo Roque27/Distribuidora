@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { clientes, formatearDomicilio } from '../clientesClient.js'
 import {
+  CANCELADOS,
   claseEstado,
   ESTADOS_PEDIDO,
   ETIQUETAS_CANAL,
@@ -10,7 +11,9 @@ import {
   formatearFecha,
   formatearImporte,
   pedidos,
+  SIN_RESERVAS,
 } from '../pedidosClient.js'
+import { logistica } from '../logisticaClient.js'
 import { Campo, Cargando, Mensaje, Tabla } from '../components/Ui.jsx'
 import { useRecurso } from '../hooks/useRecurso.js'
 
@@ -65,6 +68,13 @@ export default function Pedido() {
 
   const pedido = recurso.datos
   const esBorrador = pedido.estado === 'BORRADOR'
+  const estaCancelado = CANCELADOS.has(pedido.estado)
+
+  // Sin reservas la cancelación es la de US016 y no toca inventario. Con la
+  // mercadería ya comprometida hay que liberar, y eso es otra operación: usar la
+  // primera dejaría reservas activas sobre un pedido que ya no existe.
+  const sinReservas = SIN_RESERVAS.has(pedido.estado)
+  const sePuedeCancelar = !estaCancelado && pedido.estado !== 'DESPACHADO'
 
   return (
     <section>
@@ -85,7 +95,7 @@ export default function Pedido() {
             {formatearFecha(pedido.fechaDocumento)}
           </p>
         </div>
-        {pedido.estado !== 'CANCELADO' && (
+        {sePuedeCancelar && (
           <button
             type="button"
             className="quiet-action"
@@ -99,7 +109,11 @@ export default function Pedido() {
 
       <Mensaje error={error} exito={mensaje} />
 
-      {pedido.estado === 'CANCELADO' && (
+      {pedido.estado === 'AJUSTE_PENDIENTE' && (
+        <PropuestaVigente idPedido={pedido.idPedido} pedido={pedido} />
+      )}
+
+      {estaCancelado && (
         <p className="ayuda">
           Cancelado el {formatearFecha(pedido.fechaCancelacion)}: {pedido.motivoCancelacion}
         </p>
@@ -140,8 +154,13 @@ export default function Pedido() {
           onSubmit={async (evento) => {
             evento.preventDefault()
             const cancelado = await operar(
-              () => pedidos.cancelar(pedido.idPedido, motivo),
-              'Pedido cancelado.',
+              () =>
+                sinReservas
+                  ? pedidos.cancelar(pedido.idPedido, motivo)
+                  : logistica.cancelar(pedido.idPedido, motivo),
+              sinReservas
+                ? 'Pedido cancelado.'
+                : 'Pedido cancelado. Las reservas quedaron liberadas.',
             )
 
             if (cancelado) {
@@ -152,9 +171,11 @@ export default function Pedido() {
         >
           <h3>Cancelar el pedido</h3>
           <p className="ayuda">
-            {pedido.numero
-              ? `${pedido.numero} conserva su número y su historia. El inventario no se toca porque el pedido nunca lo movió.`
-              : 'El borrador nunca consumió número.'}
+            {!pedido.numero
+              ? 'El borrador nunca consumió número.'
+              : sinReservas
+                ? `${pedido.numero} conserva su número y su historia. El inventario no se toca porque el pedido nunca lo movió.`
+                : `${pedido.numero} tiene mercadería reservada. Cancelarlo la libera y vuelve a quedar disponible; la existencia física no cambia, porque liberar es dejar de prometer y no devolver.`}
           </p>
           <Campo etiqueta="Motivo" id="pd-motivo" ayuda="Queda registrado con la fecha y tu usuario.">
             <input
@@ -174,6 +195,83 @@ export default function Pedido() {
         </form>
       )}
     </section>
+  )
+}
+
+/**
+ * La propuesta abierta sobre el pedido, en la ficha de administración.
+ *
+ * Es solo lectura a propósito: la responde quien creó el pedido -- y en un
+ * pedido del portal, la cuenta del comercio. Administración la emite y la ve; si
+ * también pudiera aceptarla, la conformidad del cliente dejaría de existir.
+ */
+function PropuestaVigente({ idPedido, pedido }) {
+  const recurso = useRecurso(() => logistica.obtenerPropuesta(idPedido), [idPedido])
+
+  if (recurso.cargando || !recurso.datos) {
+    return null
+  }
+
+  const propuesta = recurso.datos
+  const vencida = new Date(propuesta.venceEn) <= new Date()
+  const porRenglon = new Map(pedido.renglones.map((renglon) => [renglon.idRenglon, renglon]))
+  const total = propuesta.renglones.reduce(
+    (suma, renglon) => suma + renglon.cantidadPropuesta * renglon.precioUnitario,
+    0,
+  )
+
+  return (
+    <div className="formulario-panel">
+      <h3>
+        Propuesta {propuesta.version > 1 ? `${propuesta.version} ` : ''}esperando respuesta
+      </h3>
+      <p className="ayuda">
+        {vencida
+          ? 'Venció y ya no se puede aceptar. Se le puede emitir otra desde la bandeja de logística.'
+          : `Vence el ${formatearFecha(propuesta.venceEn)}. La responde quien creó el pedido.`}
+      </p>
+      {propuesta.motivo && <p className="ayuda">{propuesta.motivo}</p>}
+
+      <Tabla
+        columnas={[
+          {
+            clave: 'producto',
+            titulo: 'Producto',
+            render: (f) =>
+              porRenglon.get(f.idRenglon)?.nombreProducto ?? `Renglón ${f.idRenglon}`,
+          },
+          {
+            clave: 'pedida',
+            titulo: 'Pedida',
+            render: (f) => formatearCantidad(f.cantidadSolicitada),
+          },
+          {
+            clave: 'propuesta',
+            titulo: 'Ofrecida',
+            render: (f) => formatearCantidad(f.cantidadPropuesta),
+          },
+          {
+            clave: 'precio',
+            titulo: 'Precio',
+            render: (f) => formatearImporte(f.precioUnitario),
+          },
+          {
+            clave: 'subtotal',
+            titulo: 'Subtotal',
+            render: (f) => formatearImporte(f.cantidadPropuesta * f.precioUnitario),
+          },
+        ]}
+        filas={propuesta.renglones}
+        clave={(f) => f.idRenglon}
+        vacio="La propuesta no tiene renglones."
+      />
+
+      {/* El precio no se recalcula: reducir por falta de stock no es renegociar. */}
+      <p className="ayuda">
+        Total si el cliente acepta: {formatearImporte(total)} · hoy el pedido dice{' '}
+        {formatearImporte(pedido.total)}.
+      </p>
+    </div>
   )
 }
 

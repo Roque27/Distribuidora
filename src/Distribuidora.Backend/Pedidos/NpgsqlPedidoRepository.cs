@@ -128,7 +128,7 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
               AND (@idVendedor IS NULL OR p.id_vendedor = @idVendedor)
               AND (@idSucursal IS NULL OR p.id_sucursal = @idSucursal)
               AND (@canal IS NULL OR p.canal = @canal)
-              AND (@estado IS NULL OR p.estado = @estado)
+              AND (@estados IS NULL OR p.estado = ANY(@estados))
               AND (@desde IS NULL OR p.fecha_documento >= @desde)
               AND (@hasta IS NULL OR p.fecha_documento <= @hasta)
               AND (@permitidos IS NULL OR p.id_cliente = ANY(@permitidos))
@@ -587,7 +587,14 @@ public sealed class NpgsqlPedidoRepository : IPedidoRepository
         Agregar(command, "idVendedor", NpgsqlDbType.Integer, filtro.IdVendedor);
         Agregar(command, "idSucursal", NpgsqlDbType.Integer, filtro.IdSucursal);
         Agregar(command, "canal", NpgsqlDbType.Varchar, filtro.Canal is null ? null : Canal(filtro.Canal.Value));
-        Agregar(command, "estado", NpgsqlDbType.Varchar, filtro.Estado);
+        // Vacío se trata como ausencia de filtro y no como "ningún estado": una
+        // lista vacía llega de un formulario que no eligió nada, y devolver cero
+        // pedidos ahí sería contestar a una pregunta que nadie hizo.
+        Agregar(
+            command,
+            "estados",
+            NpgsqlDbType.Array | NpgsqlDbType.Varchar,
+            filtro.Estados is { Count: > 0 } estados ? estados.ToArray() : null);
         Agregar(command, "desde", NpgsqlDbType.TimestampTz, filtro.Desde);
         Agregar(command, "hasta", NpgsqlDbType.TimestampTz, filtro.Hasta);
 

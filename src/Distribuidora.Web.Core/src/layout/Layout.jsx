@@ -13,6 +13,7 @@ const NAVEGACION = [
   { a: '/precios/listas', titulo: 'Listas de precios' },
   { a: '/precios/sucursales', titulo: 'Surtido por sucursal' },
   { a: '/comercial/pedidos', titulo: 'Pedidos' },
+  { a: '/logistica/pedidos', titulo: 'Logística' },
   { a: '/comercial/clientes', titulo: 'Clientes' },
   { a: '/comercial/accesos', titulo: 'Acceso al portal', soloAdministracion: true },
   { a: '/organizacion', titulo: 'Organización' },

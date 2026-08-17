@@ -117,7 +117,9 @@ public sealed class PedidosController : ControllerBase
         [FromQuery] int? idVendedor = null,
         [FromQuery] int? idSucursal = null,
         [FromQuery] CanalPedido? canal = null,
-        [FromQuery] string? estado = null,
+        // Se repite para pedir varios: `?estado=APROBADO&estado=EN_PREPARACION`
+        // es una etapa del ciclo logístico, no dos búsquedas.
+        [FromQuery] string[]? estado = null,
         [FromQuery] DateTimeOffset? desde = null,
         [FromQuery] DateTimeOffset? hasta = null,
         [FromQuery] int pagina = 1,

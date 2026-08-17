@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   abrir,
+  aceptarPropuesta,
   cancelar,
   catalogo,
   confirmar,
   guardarRenglon,
   historial,
+  obtener,
+  propuesta as obtenerPropuesta,
   quitarRenglon,
+  rechazarPropuesta,
 } from './pedidosClient.js'
 
 const TAMANO_CATALOGO = 20
@@ -16,6 +20,36 @@ const moneda = new Intl.NumberFormat('es-AR', {
   currency: 'ARS',
   minimumFractionDigits: 2,
 })
+
+const fechaYHora = new Intl.DateTimeFormat('es-AR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
+
+/**
+ * El estado del pedido contado desde el mostrador.
+ *
+ * Los nombres internos describen el ciclo logístico y no le dicen nada al
+ * comercio: `AJUSTE_PENDIENTE` es exacto para quien lo programó y no explica que
+ * hay algo esperando una respuesta suya.
+ */
+const AVANCE = {
+  BORRADOR: 'Sin confirmar',
+  INGRESADO: 'Recibido, esperando aprobación',
+  AJUSTE_PENDIENTE: 'Te propusimos un ajuste',
+  PROPUESTA_VENCIDA: 'La propuesta venció sin respuesta',
+  APROBADO: 'Aprobado, con la mercadería reservada',
+  EN_PREPARACION: 'Preparándose en el depósito',
+  PREPARADO: 'Preparado, listo para salir',
+  DESPACHADO: 'Despachado',
+  CANCELADO: 'Cancelado',
+  CANCELADO_POR_AJUSTE: 'Cancelado: rechazaste el ajuste',
+  CANCELADO_SIN_STOCK: 'Cancelado por falta de stock',
+}
+
+// Confirmado y todavía sin tocar el inventario. Después de aprobar hay stock
+// reservado y la cancelación deja de ser del comercio.
+const CANCELABLES = new Set(['BORRADOR', 'INGRESADO'])
 
 /**
  * Clave estable de una modalidad. El granel no tiene presentación, así que el
@@ -39,7 +73,7 @@ function cantidadInicial(modalidad) {
  * de la compra la perdería, y los precios que viera podrían no ser los que se
  * cobran.
  */
-function Comercio({ idSucursal, puedeComprar }) {
+function Comercio({ idSucursal, puedeComprar, idUsuario }) {
   const [productos, setProductos] = useState([])
   const [pagina, setPagina] = useState(1)
   const [hayMas, setHayMas] = useState(false)
@@ -62,6 +96,9 @@ function Comercio({ idSucursal, puedeComprar }) {
   const [pedidos, setPedidos] = useState([])
   const [motivo, setMotivo] = useState('')
 
+  const [negociaciones, setNegociaciones] = useState([])
+  const [motivoRechazo, setMotivoRechazo] = useState('')
+
   const cargarHistorial = useCallback(async () => {
     if (!idSucursal) {
       return
@@ -70,6 +107,28 @@ function Comercio({ idSucursal, puedeComprar }) {
     try {
       const respuesta = await historial({ idSucursal, tamano: 10 })
       setPedidos(respuesta.elementos)
+
+      // La propuesta se busca sola: el criterio de la historia dice que aparece
+      // en la bandeja de su creador, no que el comercio tenga que ir a
+      // preguntarla pedido por pedido.
+      const pendientes = respuesta.elementos.filter(
+        (registro) => registro.estado === 'AJUSTE_PENDIENTE',
+      )
+
+      const abiertas = await Promise.all(
+        pendientes.map(async (registro) => {
+          // El detalle viene con la propuesta porque los renglones propuestos
+          // solo traen identificadores: sin él la pantalla diría "renglón 42".
+          const [propuesta, detalle] = await Promise.all([
+            obtenerPropuesta(registro.idPedido),
+            obtener(registro.idPedido),
+          ])
+
+          return propuesta ? { registro, propuesta, detalle } : null
+        }),
+      )
+
+      setNegociaciones(abiertas.filter(Boolean))
     } catch (fallo) {
       setError(fallo.message)
     }
@@ -216,6 +275,50 @@ function Comercio({ idSucursal, puedeComprar }) {
       await cargarHistorial()
     } catch (fallo) {
       setError(fallo.message)
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  async function aceptar(idPedido) {
+    setOcupado(true)
+    setError('')
+    setAviso('')
+
+    try {
+      await aceptarPropuesta(idPedido)
+      setAviso('Aceptaste el ajuste. El pedido queda aprobado con las cantidades propuestas.')
+      await cargarHistorial()
+    } catch (fallo) {
+      setError(fallo.message)
+
+      // Puede haber vencido entre que se pintó la pantalla y el clic, y el
+      // barrido horario no es la única defensa. Volver a cargar deja de ofrecer
+      // una propuesta que el servidor ya no acepta.
+      await cargarHistorial()
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  async function rechazar(idPedido) {
+    if (!motivoRechazo.trim()) {
+      setError('Para rechazar el ajuste hace falta un motivo.')
+      return
+    }
+
+    setOcupado(true)
+    setError('')
+    setAviso('')
+
+    try {
+      await rechazarPropuesta(idPedido, motivoRechazo.trim())
+      setMotivoRechazo('')
+      setAviso('Rechazaste el ajuste. El pedido queda cancelado.')
+      await cargarHistorial()
+    } catch (fallo) {
+      setError(fallo.message)
+      await cargarHistorial()
     } finally {
       setOcupado(false)
     }
@@ -395,6 +498,110 @@ function Comercio({ idSucursal, puedeComprar }) {
         )}
       </section>
 
+      {negociaciones.length > 0 && (
+        <section aria-labelledby="propuestas-title">
+          <p className="eyebrow">Ajustes</p>
+          <h3 id="propuestas-title">Pedidos esperando tu respuesta</h3>
+
+          <label htmlFor="motivo-rechazo">Motivo, si vas a rechazar alguno</label>
+          <input
+            id="motivo-rechazo"
+            value={motivoRechazo}
+            onChange={(e) => setMotivoRechazo(e.target.value)}
+          />
+
+          {negociaciones.map(({ registro, propuesta, detalle }) => {
+            const vencida = new Date(propuesta.venceEn) <= new Date()
+
+            // La responde quien creó el pedido. Un pedido que el comercio pidió
+            // por teléfono lo cargó administración, así que es de este comercio
+            // pero no lo carga esta cuenta: mostrar los botones ofrecería algo
+            // que el servidor rechaza con 403.
+            const puedeResponder = detalle.idUsuarioCreador === idUsuario
+            const total = propuesta.renglones.reduce(
+              (suma, renglon) => suma + renglon.cantidadPropuesta * renglon.precioUnitario,
+              0,
+            )
+
+            return (
+              <article key={propuesta.idPropuesta} className="propuesta">
+                <p>
+                  <strong>Pedido {registro.numero}</strong>
+                  {propuesta.version > 1 ? ` · propuesta ${propuesta.version}` : ''}
+                </p>
+
+                {propuesta.motivo && <p className="status">{propuesta.motivo}</p>}
+
+                <p className="role">
+                  {vencida
+                    ? 'Esta propuesta venció. Pedí una nueva.'
+                    : `Vence el ${fechaYHora.format(new Date(propuesta.venceEn))}.`}
+                </p>
+
+                <ul className="renglones">
+                  {propuesta.renglones.map((renglon) => {
+                    const original = detalle.renglones.find(
+                      (linea) => linea.idRenglon === renglon.idRenglon,
+                    )
+
+                    return (
+                      <li key={renglon.idRenglon}>
+                        <span>
+                          {original?.nombreProducto ?? `Renglón ${renglon.idRenglon}`}
+                          {original?.nombrePresentacion
+                            ? ` · ${original.nombrePresentacion}`
+                            : ' · a granel'}
+                        </span>
+                        <span>
+                          Pediste {renglon.cantidadSolicitada} · te ofrecemos{' '}
+                          {renglon.cantidadPropuesta}
+                        </span>
+                        <span>
+                          {moneda.format(renglon.cantidadPropuesta * renglon.precioUnitario)}
+                        </span>
+                        {renglon.motivo && <span className="role">{renglon.motivo}</span>}
+                      </li>
+                    )
+                  })}
+                </ul>
+
+                {/* El precio no cambia: el total nuevo es la cantidad reducida por
+                    el mismo precio que ya se había congelado al confirmar. */}
+                <p>
+                  <strong>Total si aceptás: {moneda.format(total)}</strong>
+                  <span className="role"> · antes {moneda.format(registro.total)}</span>
+                </p>
+
+                {puedeResponder ? (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      onClick={() => aceptar(registro.idPedido)}
+                      disabled={ocupado || vencida}
+                    >
+                      Aceptar el ajuste
+                    </button>
+                    <button
+                      type="button"
+                      className="quiet-action"
+                      onClick={() => rechazar(registro.idPedido)}
+                      disabled={ocupado || vencida}
+                    >
+                      Rechazar
+                    </button>
+                  </div>
+                ) : (
+                  <p className="status">
+                    Este pedido lo cargó {detalle.nombreCreador ?? 'la distribuidora'}, así que la
+                    respuesta se da por ahí. Te lo mostramos para que sepas qué está esperando.
+                  </p>
+                )}
+              </article>
+            )
+          })}
+        </section>
+      )}
+
       <section aria-labelledby="historial-title">
         <p className="eyebrow">Historial</p>
         <h3 id="historial-title">Tus pedidos</h3>
@@ -409,12 +616,12 @@ function Comercio({ idSucursal, puedeComprar }) {
               {pedidos.map((registro) => (
                 <li key={registro.idPedido}>
                   <span>{registro.numero ?? 'Borrador'}</span>
-                  <span>{registro.estado}</span>
+                  <span>{AVANCE[registro.estado] ?? registro.estado}</span>
                   <span>{moneda.format(registro.total)}</span>
                   <span className="role">
                     {new Date(registro.fechaDocumento).toLocaleDateString('es-AR')}
                   </span>
-                  {registro.estado !== 'CANCELADO' && (
+                  {CANCELABLES.has(registro.estado) && (
                     <button
                       type="button"
                       className="quiet-action"
