@@ -1,3 +1,5 @@
+using Distribuidora.Backend.Inventario;
+
 namespace Distribuidora.Backend.Logistica;
 
 public static class ErroresLogistica
@@ -71,18 +73,6 @@ public sealed record Reserva(
     DateTimeOffset FechaAlta,
     string? MotivoLiberacion);
 
-/// <summary>
-/// Un producto que no se pudo reservar entero, con lo que hacía falta y lo que
-/// había. Lleva las dos cantidades y no solo la diferencia: quien mira la
-/// pantalla necesita saber si faltaba poco o si no había nada, y la propuesta
-/// reducida de la segunda entrega se construye sobre <see cref="Disponible"/>.
-/// </summary>
-public sealed record FaltanteStock(
-    int IdProducto,
-    string CodigoProducto,
-    string NombreProducto,
-    decimal Requerido,
-    decimal Disponible);
 
 /// <summary>
 /// Qué se separó realmente para un renglón. Lo pedido y lo entregado van lado a

@@ -36,7 +36,7 @@ una, respetando este orden de dependencias:
 | 6 | US015 | Clientes, accesos, carteras y preventista | US014, US020 | `US015-plan.md` |
 | 7 | US016 | Toma de pedidos por sucursal | US011, US014, US015 | `US016-plan.md` |
 | 8 | US017 | Ajustes, reservas, preparación y despacho | US012, US016 | `US017-plan.md` |
-| 9 | US018 | Recetas y producción | US011, US012 | Plan pendiente |
+| 9 | US018 | Recetas y producción | US011, US012 | `US018-plan.md` |
 | 10 | US019 | Lotes, vencimientos y trazabilidad | US012, US013, US017, US018 | Plan pendiente |
 
 US020 se planifica antes de US015 porque esa historia asigna carteras y

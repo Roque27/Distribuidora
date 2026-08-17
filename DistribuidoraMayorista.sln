@@ -32,6 +32,14 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Distribuidora.Database", "D
 		src\Distribuidora.Database\V016__create_clientes.sql = src\Distribuidora.Database\V016__create_clientes.sql
 		src\Distribuidora.Database\V017__create_accesos_cliente.sql = src\Distribuidora.Database\V017__create_accesos_cliente.sql
 		src\Distribuidora.Database\V018__create_pedidos.sql = src\Distribuidora.Database\V018__create_pedidos.sql
+		src\Distribuidora.Database\V019__create_indice_catalogo.sql = src\Distribuidora.Database\V019__create_indice_catalogo.sql
+		src\Distribuidora.Database\V020__create_reservas.sql = src\Distribuidora.Database\V020__create_reservas.sql
+		src\Distribuidora.Database\V021__extend_estados_pedido.sql = src\Distribuidora.Database\V021__extend_estados_pedido.sql
+		src\Distribuidora.Database\V022__create_preparacion.sql = src\Distribuidora.Database\V022__create_preparacion.sql
+		src\Distribuidora.Database\V023__create_propuestas.sql = src\Distribuidora.Database\V023__create_propuestas.sql
+		src\Distribuidora.Database\V024__create_recetas.sql = src\Distribuidora.Database\V024__create_recetas.sql
+		src\Distribuidora.Database\V025__create_ordenes_produccion.sql = src\Distribuidora.Database\V025__create_ordenes_produccion.sql
+		src\Distribuidora.Database\V026__extend_reservas_produccion.sql = src\Distribuidora.Database\V026__extend_reservas_produccion.sql
 		src\Distribuidora.Database\README.md = src\Distribuidora.Database\README.md
 	EndProjectSection
 EndProject

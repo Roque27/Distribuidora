@@ -129,3 +129,20 @@ public sealed record SolicitudMovimiento(
 public sealed record ResultadoMovimiento(
     long IdMovimiento,
     decimal SaldoResultante);
+
+/// <summary>
+/// Un producto que no se pudo reservar entero, con lo que hacía falta y lo que
+/// había. Lleva las dos cantidades y no solo la diferencia: quien mira la
+/// pantalla necesita saber si faltaba poco o si no había nada, y la propuesta
+/// reducida de US017 se construye sobre <see cref="Disponible"/>.
+///
+/// Vive en inventario y no en el módulo que lo informa. Lo usan la aprobación de
+/// un pedido y la de una orden de producción, y dejarlo en cualquiera de los dos
+/// obligaría al otro a depender de él por un solo tipo de datos.
+/// </summary>
+public sealed record FaltanteStock(
+    int IdProducto,
+    string CodigoProducto,
+    string NombreProducto,
+    decimal Requerido,
+    decimal Disponible);
